@@ -15,10 +15,10 @@
 
 void scanExclusiveLocal1(
     sycl::queue &q,
-    uint *d_Dst,
-    uint *d_Src,
-    const uint n,
-    const uint size)
+    uint32_t *d_Dst,
+    uint32_t *d_Src,
+    const uint32_t n,
+    const uint32_t size)
 {
   size_t localWorkSize = WORKGROUP_SIZE;
   size_t globalWorkSize = (n * size) / 4;
@@ -27,7 +27,7 @@ void scanExclusiveLocal1(
   sycl::range<1> lws (localWorkSize);
 
   q.submit([&] (sycl::handler &cgh) {
-    sycl::local_accessor<uint, 1> l_Data(sycl::range<1>(2 * WORKGROUP_SIZE), cgh);
+    sycl::local_accessor<uint32_t, 1> l_Data(sycl::range<1>(2 * WORKGROUP_SIZE), cgh);
     cgh.parallel_for<class scan_exclusive_local1>(
       sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
       scanExclusiveLocal1K(item, d_Dst, d_Src,
@@ -38,20 +38,20 @@ void scanExclusiveLocal1(
 
 void scanExclusiveLocal2(
     sycl::queue &q,
-    uint *d_Buf,
-    uint *d_Dst,
-    uint *d_Src,
-    const uint n,
-    const uint size)
+    uint32_t *d_Buf,
+    uint32_t *d_Dst,
+    uint32_t *d_Src,
+    const uint32_t n,
+    const uint32_t size)
 {
-  const uint elements = n * size;
+  const uint32_t elements = n * size;
   size_t localWorkSize = WORKGROUP_SIZE;
   size_t globalWorkSize = iSnapUp(elements, WORKGROUP_SIZE);
   sycl::range<1> gws (globalWorkSize);
   sycl::range<1> lws (localWorkSize);
 
   q.submit([&] (sycl::handler &cgh) {
-    sycl::local_accessor<uint, 1> l_Data(sycl::range<1>(2 * WORKGROUP_SIZE), cgh);
+    sycl::local_accessor<uint32_t, 1> l_Data(sycl::range<1>(2 * WORKGROUP_SIZE), cgh);
     cgh.parallel_for<class scan_exclusive_local2>(
       sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
       scanExclusiveLocal2K(item, d_Buf, d_Dst, d_Src,
@@ -62,15 +62,15 @@ void scanExclusiveLocal2(
 
 void uniformUpdate(
     sycl::queue &q,
-    uint *d_Dst,
-    uint *d_Buf,
-    const uint n)
+    uint32_t *d_Dst,
+    uint32_t *d_Buf,
+    const uint32_t n)
 {
   sycl::range<1> gws (n * WORKGROUP_SIZE);
   sycl::range<1> lws (WORKGROUP_SIZE);
 
   q.submit([&] (sycl::handler &cgh) {
-    sycl::local_accessor<uint, 0> buf(cgh);
+    sycl::local_accessor<uint32_t, 0> buf(cgh);
     cgh.parallel_for<class uniform_update>(
       sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
       uniformUpdateK(item, d_Dst, d_Buf, buf);
@@ -81,12 +81,12 @@ void uniformUpdate(
 // main exclusive scan routine
 void scanExclusiveLarge(
     sycl::queue &q,
-    uint *d_Dst,
-    uint *d_Src,
-    uint *d_Buf,
-    const uint batchSize,
-    const uint arrayLength,
-    const uint numElements)
+    uint32_t *d_Dst,
+    uint32_t *d_Src,
+    uint32_t *d_Buf,
+    const uint32_t batchSize,
+    const uint32_t arrayLength,
+    const uint32_t numElements)
 {
 
   scanExclusiveLocal1(

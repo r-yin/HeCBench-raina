@@ -187,6 +187,7 @@ void surfelRenderTest(sycl::queue &q, int n, int w, int h, int repeat)
     auto end = std::chrono::steady_clock::now();
     auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
     printf("Average execution time of surfel_render(base): %f (ms)\n", (time * 1e-6f) / repeat);
+    fflush(stdout);
 
     q.memcpy(h_dst, d_dst, dst_size * sizeof(T)).wait();
 

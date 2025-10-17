@@ -25,3 +25,7 @@ main
 *.json
 !CMakePresets.json
 !CMakeUserPresets.json
+*.exe
+*.ll
+*.bc
+*.spv

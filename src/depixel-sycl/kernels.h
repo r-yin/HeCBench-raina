@@ -7,12 +7,12 @@ inline uint rgbToyuv(sycl::float3 rgba)
   yuv.x() = sycl::clamp(yuv.x(), 0.f, 1.f);
   yuv.y() = sycl::clamp(yuv.y(), 0.f, 1.f);
   yuv.z() = sycl::clamp(yuv.z(), 0.f, 1.f);
-  return (uint(255)<<24) | (uint(yuv.z()*255.f) << 16) | (uint(yuv.y()*255.f) << 8) | uint(yuv.x()*255.f);
+  return (uint32_t(255)<<24) | (uint32_t(yuv.z()*255.f) << 16) | (uint32_t(yuv.y()*255.f) << 8) | uint32_t(yuv.x()*255.f);
 }
 
 // If two node's YUV difference is larger than either 48 for Y, 7 for U or 6 for V.
 // We consider the two node is not connected
-inline bool isConnected(uint lnode, uint rnode)
+inline bool isConnected(uint32_t lnode, uint32_t rnode)
 {
   int ly = lnode & 0xff;
   int lu = ((lnode>>8) & 0xff);
@@ -24,9 +24,9 @@ inline bool isConnected(uint lnode, uint rnode)
 }
 
 // sycl::popcount(v)
-inline uint bitCount(uint v)
+inline uint32_t bitCount(uint32_t v)
 {
-  uint c;
+  uint32_t c;
   for (c = 0; v; ++c) v &= v - 1;
   return c;
 }
@@ -42,57 +42,57 @@ void check_connect(
   int column = center%w;
   int neibor_row, neibor_column;
   unsigned char con = 0;
-  uint yuv_c = rgbToyuv(rgba[center]);
+  uint32_t yuv_c = rgbToyuv(rgba[center]);
 
   //check 8 neiboughrs of one node for their connectivities.
 
   //upper left
   neibor_row = (row>0&&column>0)?(row-1):row;
   neibor_column = (column>0&&row>0)?(column-1):column;
-  uint yuv_ul = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ul));
+  uint32_t yuv_ul = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ul));
 
   //upper
   neibor_row = (row>0)?(row-1):row;
   neibor_column = column;
-  uint yuv_up = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_up))<<1;
+  uint32_t yuv_up = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_up))<<1;
 
   //upper right
   neibor_row = (row>0&&column<(w-1))?(row-1):row;
   neibor_column = (column<(w-1)&&row>0)?(column+1):column;
-  uint yuv_ur = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ur))<<2;
+  uint32_t yuv_ur = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ur))<<2;
 
   //right
   neibor_row = row;
   neibor_column = (column<(w-1))?(column+1):column;
-  uint yuv_rt = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_rt))<<3;
+  uint32_t yuv_rt = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_rt))<<3;
 
   //lower right
   neibor_row = (row<(h-1)&&column<(w-1))?(row+1):row;
   neibor_column = (column<(w-1)&&row<(h-1))?(column+1):column;
-  uint yuv_lr = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lr))<<4;
+  uint32_t yuv_lr = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lr))<<4;
 
   //lower
   neibor_row = (row<(h-1))?(row+1):row;
   neibor_column = column;
-  uint yuv_lw = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lw))<<5;
+  uint32_t yuv_lw = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lw))<<5;
 
   //lower left
   neibor_row = (row<(h-1)&&column>0)?(row+1):row;
   neibor_column = (column>0&&row<(h-1))?(column-1):column;
-  uint yuv_ll = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ll))<<6;
+  uint32_t yuv_ll = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_ll))<<6;
 
   //left
   neibor_row = row;
   neibor_column = (column>0)?(column-1):column;
-  uint yuv_lt = rgbToyuv(rgba[neibor_row * w + neibor_column]);
-  con += (uint)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lt))<<7;
+  uint32_t yuv_lt = rgbToyuv(rgba[neibor_row * w + neibor_column]);
+  con += (uint32_t)(!((row==neibor_row) && (column==neibor_column)) && isConnected(yuv_c, yuv_lt))<<7;
 
   connect[center] = (yuv_c>>16&0xFF)<<24 | (yuv_c>>8&0xFF)<<16 | (yuv_c&0xFF)<<8 | con;
 }
@@ -168,8 +168,8 @@ void eliminate_crosses(
       //curve judge
       int c_row = row;
       int c_column = column;
-      uint curve_l = id[c_row*w+c_column]&0xFF;
-      uint edge_l = 16;
+      uint32_t curve_l = id[c_row*w+c_column]&0xFF;
+      uint32_t edge_l = 16;
       sum_l = 1;
       while(bitCount(curve_l) == 2 && sum_l < w*h)
       {
@@ -253,8 +253,8 @@ void eliminate_crosses(
       }
       c_row = row;
       c_column = column + 1;
-      uint curve_r = id[c_row*w+c_column]&0xFF;
-      uint edge_r = 64;
+      uint32_t curve_r = id[c_row*w+c_column]&0xFF;
+      uint32_t edge_r = 64;
       sum_r = 1;
       while(bitCount(curve_r) == 2 && sum_r < w*h)
       {

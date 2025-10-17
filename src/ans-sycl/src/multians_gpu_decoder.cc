@@ -52,7 +52,7 @@ inline void decode_subsequence(
       if(overflow && current_subsequence > 0 && subsequences_processed == 0) {
 
         // decode first symbol
-        const uint hit_p = table[state - number_of_states];
+        const uint32_t hit_p = table[state - number_of_states];
         const STATE_TYPE next_state_p = (std::uint16_t) (hit_p & 0x0000FFFF);
         std::uint32_t taken = hit_p >> 24;
 
@@ -112,7 +112,7 @@ inline void decode_subsequence(
 
           last_state = state;
 
-          const uint hit = table[state - number_of_states];
+          const uint32_t hit = table[state - number_of_states];
 
           // decode a symbol
           const STATE_TYPE next_state = (std::uint16_t) (hit & 0x0000FFFF);

@@ -196,6 +196,7 @@ void nqueens(short size, int initial_depth, unsigned int n_explorers, QueenRoot 
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time: %f (s)\n", (time * 1e-9f) / repeat);
+  fflush(stdout);
 
   q.memcpy(vector_of_tree_size_h, vector_of_tree_size_d, n_explorers*sizeof(unsigned long long));
   q.memcpy(sols_h, sols_d, n_explorers*sizeof(unsigned long long));
