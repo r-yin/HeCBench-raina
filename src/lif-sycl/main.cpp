@@ -4,15 +4,15 @@
 #include <chrono>
 #include <sycl/sycl.hpp>
 
-void reference (
+void reference(
     int numNeurons, int neurons_per_item, float dt,
-    float*__restrict encode_result,
-    float*__restrict voltage_array,
-    float*__restrict reftime_array,
+    float *__restrict encode_result,
+    float *__restrict voltage_array,
+    float *__restrict reftime_array,
     float tau_rc, float tau_ref,
-    float*__restrict bias,
-    float*__restrict gain,
-    float*__restrict spikes)
+    float *__restrict bias,
+    float *__restrict gain,
+    float *__restrict spikes)
 {
   for (int i = 0; i < numNeurons; i++)
   {
@@ -38,11 +38,14 @@ void reference (
 
     voltage *= mult;
 
-    if(voltage > 1.f){
+    if (voltage > 1.f)
+    {
       spike = 1.f / dt;
       ref_time = tau_ref + dt * (1.f - (voltage - 1.f) / dV);
       voltage = 0.f;
-    }else{
+    }
+    else
+    {
       spike = 0.f;
     }
 
@@ -52,19 +55,19 @@ void reference (
   }
 }
 
-void lif (
+void lif(
     sycl::nd_item<1> &item,
     int numNeurons, int neurons_per_item, float dt,
-    const float*__restrict encode_result,
-          float*__restrict voltage_array,
-          float*__restrict reftime_array,
+    const float *__restrict encode_result,
+    float *__restrict voltage_array,
+    float *__restrict reftime_array,
     float tau_rc, float tau_ref,
-    const float*__restrict bias,
-    const float*__restrict gain,
-          float*__restrict spikes)
+    const float *__restrict bias,
+    const float *__restrict gain,
+    float *__restrict spikes)
 {
   int i = item.get_global_id(0);
-  if( i < numNeurons)
+  if (i < numNeurons)
   {
     int neuron_index = i % neurons_per_item;
     int item_index = i / neurons_per_item;
@@ -88,11 +91,14 @@ void lif (
 
     voltage *= mult;
 
-    if(voltage > 1.f){
+    if (voltage > 1.f)
+    {
       spike = 1.f / dt;
       ref_time = tau_ref + dt * (1.f - (voltage - 1.f) / dV);
       voltage = 0.f;
-    }else{
+    }
+    else
+    {
       spike = 0.f;
     }
 
@@ -102,8 +108,37 @@ void lif (
   }
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 4) {
+void do_kernel_k(sycl::queue &q, sycl::nd_range<1> nd,
+                 int num_neurons, int neurons_per_item, float dt,
+                 const float *__restrict d_encode_result,
+                 float *__restrict d_voltage,
+                 float *__restrict d_reftime,
+                 float tau_rc, float tau_ref,
+                 const float *__restrict d_bias,
+                 const float *__restrict d_gain,
+                 float *__restrict d_spikes)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class k>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { lif(item,
+                       num_neurons,
+                       neurons_per_item,
+                       dt,
+                       d_encode_result,
+                       d_voltage,
+                       d_reftime,
+                       tau_rc,
+                       tau_ref,
+                       d_bias,
+                       d_gain,
+                       d_spikes); }); });
+}
+
+int main(int argc, char *argv[])
+{
+  if (argc != 4)
+  {
     printf("Usage: %s <neurons per item> <num_items> <num_steps>\n", argv[0]);
     return 1;
   }
@@ -120,29 +155,34 @@ int main(int argc, char* argv[]) {
   float tau_rc = 10; // membrane time constant
   float tau_ref = 2; // refactory time
 
-  float* encode_result = (float*) malloc (items_size);
-  float* bias = (float*) malloc (neurons_per_item_size);
-  float* gain = (float*) malloc (neurons_per_item_size);
+  float *encode_result = (float *)malloc(items_size);
+  float *bias = (float *)malloc(neurons_per_item_size);
+  float *gain = (float *)malloc(neurons_per_item_size);
 
   // test
-  float* voltage = (float*) malloc (neurons_size);
-  float* reftime = (float*) malloc (neurons_size);
-  float* spikes = (float*) malloc (neurons_size);;
+  float *voltage = (float *)malloc(neurons_size);
+  float *reftime = (float *)malloc(neurons_size);
+  float *spikes = (float *)malloc(neurons_size);
+  ;
 
   // expected
-  float* voltage_gold = (float*) malloc (neurons_size);
-  float* reftime_gold = (float*) malloc (neurons_size);
-  float* spikes_gold = (float*) malloc (neurons_size);;
+  float *voltage_gold = (float *)malloc(neurons_size);
+  float *reftime_gold = (float *)malloc(neurons_size);
+  float *spikes_gold = (float *)malloc(neurons_size);
+  ;
 
   srand(123);
-  for (int i = 0; i < num_items; i++) {
+  for (int i = 0; i < num_items; i++)
+  {
     encode_result[i] = rand() / (float)RAND_MAX;
   }
-  for (int i = 0; i < num_neurons; i++) {
+  for (int i = 0; i < num_neurons; i++)
+  {
     voltage_gold[i] = voltage[i] = 1.f + rand() / (float)RAND_MAX;
     reftime_gold[i] = reftime[i] = rand() % 5 / 10.f;
   }
-  for (int i = 0; i < neurons_per_item; i++) {
+  for (int i = 0; i < neurons_per_item; i++)
+  {
     bias[i] = rand() / (float)RAND_MAX;
     gain[i] = rand() / (float)RAND_MAX + 0.5f;
   }
@@ -166,30 +206,44 @@ int main(int argc, char* argv[]) {
   q.memcpy(d_voltage, voltage, neurons_size);
   q.memcpy(d_reftime, reftime, neurons_size);
 
-  sycl::range<1> lws (256);
-  sycl::range<1> gws ((num_neurons + 255) / 256 * 256);
-
+  sycl::range<1> lws(256);
+  sycl::range<1> gws((num_neurons + 255) / 256 * 256);
   q.wait();
+
+  // warmup
+  do_kernel_k(q, sycl::nd_range<1>(gws, lws), num_neurons,
+              neurons_per_item,
+              dt,
+              d_encode_result,
+              d_voltage,
+              d_reftime,
+              tau_rc,
+              tau_ref,
+              d_bias,
+              d_gain,
+              d_spikes);
+  q.wait();
+
+  // reset
+  q.memcpy(d_voltage, voltage, neurons_size);
+  q.memcpy(d_reftime, reftime, neurons_size);
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
 
-  for(int step = 0; step < num_steps; step++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class k>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        lif(item,
-            num_neurons,
-            neurons_per_item,
-            dt,
-            d_encode_result,
-            d_voltage,
-            d_reftime,
-            tau_rc,
-            tau_ref,
-            d_bias,
-            d_gain,
-            d_spikes);
-      });
-    });
+  for (int step = 0; step < num_steps; step++)
+  {
+    do_kernel_k(q, sycl::nd_range<1>(gws, lws), num_neurons,
+                neurons_per_item,
+                dt,
+                d_encode_result,
+                d_voltage,
+                d_reftime,
+                tau_rc,
+                tau_ref,
+                d_bias,
+                d_gain,
+                d_spikes);
   }
 
   q.wait();
@@ -203,7 +257,8 @@ int main(int argc, char* argv[]) {
   q.memcpy(reftime, d_reftime, neurons_size);
   q.wait();
 
-  for(int step = 0; step < num_steps; step++) {
+  for (int step = 0; step < num_steps; step++)
+  {
     reference(num_neurons,
               neurons_per_item,
               dt,
@@ -218,8 +273,10 @@ int main(int argc, char* argv[]) {
   }
 
   bool ok = true;
-  for (int i = 0; i < num_neurons; i++) {
-    if (fabsf(spikes[i] - spikes_gold[i]) > 1e-3) {
+  for (int i = 0; i < num_neurons; i++)
+  {
+    if (fabsf(spikes[i] - spikes_gold[i]) > 1e-3)
+    {
       printf("@%d: %f %f\n", i, spikes[i], spikes_gold[i]);
       ok = false;
       break;

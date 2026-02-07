@@ -13,23 +13,25 @@
 
 #define TILE_WIDTH 16
 
-#define II(n,c,h,w) ((n)*C*Hin*Win+(c)*Hin*Win+(h)*Win+w)
-#define WI(n,c,h,w) ((n)*C*K*K+(c)*K*K+(h)*K+w)
-#define OI(n,c,h,w) ((n)*M*Hout*Wout+(c)*Hout*Wout+(h)*Wout+w)
+#define II(n, c, h, w) ((n) * C * Hin * Win + (c) * Hin * Win + (h) * Win + w)
+#define WI(n, c, h, w) ((n) * C * K * K + (c) * K * K + (h) * K + w)
+#define OI(n, c, h, w) ((n) * M * Hout * Wout + (c) * Hout * Wout + (h) * Wout + w)
 
 #ifdef ONEDNN_CONV
-  #include "onednn_utils.hpp"
-  using namespace dnnl;
-  using tag = memory::format_tag;
-  using dt = memory::data_type;
+#include "onednn_utils.hpp"
+using namespace dnnl;
+using tag = memory::format_tag;
+using dt = memory::data_type;
 #endif
 
 template <typename T>
-void verify (const T* Y, T* Y_ref, size_t Y_size)
+void verify(const T *Y, T *Y_ref, size_t Y_size)
 {
   bool ok = true;
-  for (size_t i = 0; i < Y_size; i++) {
-    if (fabs(Y[i] - Y_ref[i]) > 1e-3f) {
+  for (size_t i = 0; i < Y_size; i++)
+  {
+    if (fabs(Y[i] - Y_ref[i]) > 1e-3f)
+    {
       printf("%f (device) != %f (reference)\n", Y[i], Y_ref[i]);
       ok = false;
       break;
@@ -38,10 +40,10 @@ void verify (const T* Y, T* Y_ref, size_t Y_size)
   printf("%s\n", ok ? "PASS" : "FAIL");
 }
 
-template<typename T>
-void conv3d_s1(const T * __restrict__ X,
-               const T * __restrict__ W,
-                     T * __restrict__ Y,
+template <typename T>
+void conv3d_s1(const T *__restrict__ X,
+               const T *__restrict__ W,
+               T *__restrict__ Y,
                const int C,
                const int M,
                const int K,
@@ -58,12 +60,16 @@ void conv3d_s1(const T * __restrict__ X,
       item.get_group(0) / W_grid * TILE_WIDTH + item.get_local_id(1);
   int w =
       item.get_group(0) % W_grid * TILE_WIDTH + item.get_local_id(2);
-  if (h < Hout && w < Wout) {
+  if (h < Hout && w < Wout)
+  {
     T s = 0;
-    for (int c = 0; c < C; c++) {
-      for (int p = 0; p < K; p++) {
-        for (int q = 0; q < K; q++) {
-          s += X[II(n, c, h+p, w+q)] * W[WI(m, c, p, q)];
+    for (int c = 0; c < C; c++)
+    {
+      for (int p = 0; p < K; p++)
+      {
+        for (int q = 0; q < K; q++)
+        {
+          s += X[II(n, c, h + p, w + q)] * W[WI(m, c, p, q)];
         }
       }
     }
@@ -71,10 +77,10 @@ void conv3d_s1(const T * __restrict__ X,
   }
 }
 
-template<typename T>
-void conv3d_s2(const T * __restrict__ X,
-               const T * __restrict__ W,
-                     T * __restrict__ Y,
+template <typename T>
+void conv3d_s2(const T *__restrict__ X,
+               const T *__restrict__ W,
+               T *__restrict__ Y,
                const int C,
                const int M,
                const int K,
@@ -89,12 +95,16 @@ void conv3d_s2(const T * __restrict__ X,
   int h = item.get_group(1) / W_grid * TILE_WIDTH + item.get_local_id(1);
   int w = item.get_group(1) % W_grid * TILE_WIDTH + item.get_local_id(2);
   int n = item.get_group(0);
-  if (h < Hout && w < Wout) {
+  if (h < Hout && w < Wout)
+  {
     T s = 0;
-    for (int c = 0; c < C; c++) {
-      for (int p = 0; p < K; p++) {
-        for (int q = 0; q < K; q++) {
-          s += X[II(n, c, h+p, w+q)] * W[WI(m, c, p, q)];
+    for (int c = 0; c < C; c++)
+    {
+      for (int p = 0; p < K; p++)
+      {
+        for (int q = 0; q < K; q++)
+        {
+          s += X[II(n, c, h + p, w + q)] * W[WI(m, c, p, q)];
         }
       }
     }
@@ -102,10 +112,10 @@ void conv3d_s2(const T * __restrict__ X,
   }
 }
 
-template<typename T>
-void conv3d_s3(const T * __restrict__ X,
-               const T * __restrict__ W,
-                     T * __restrict__ Y,
+template <typename T>
+void conv3d_s3(const T *__restrict__ X,
+               const T *__restrict__ W,
+               T *__restrict__ Y,
                const int C,
                const int M,
                const int K,
@@ -120,12 +130,16 @@ void conv3d_s3(const T * __restrict__ X,
   int w = item.get_group(2) % W_grid * TILE_WIDTH + item.get_local_id(2);
   int n = item.get_group(1);
   int m = item.get_group(0);
-  if (h < Hout && w < Wout) {
+  if (h < Hout && w < Wout)
+  {
     T s = 0;
-    for (int c = 0; c < C; c++) {
-      for (int p = 0; p < K; p++) {
-        for (int q = 0; q < K; q++) {
-          s += X[II(n, c, h+p, w+q)] * W[WI(m, c, p, q)];
+    for (int c = 0; c < C; c++)
+    {
+      for (int p = 0; p < K; p++)
+      {
+        for (int q = 0; q < K; q++)
+        {
+          s += X[II(n, c, h + p, w + q)] * W[WI(m, c, p, q)];
         }
       }
     }
@@ -133,12 +147,11 @@ void conv3d_s3(const T * __restrict__ X,
   }
 }
 
-
 // Hin = Hout-1+K; max(h+p) is Hin - 1 as max(h) = Hout-1 and max(p) = K-1
 template <typename T>
-void reference(const T * __restrict__ X,
-               const T * __restrict__ W,
-                     T * __restrict__ Y,
+void reference(const T *__restrict__ X,
+               const T *__restrict__ W,
+               T *__restrict__ Y,
                const int N,
                const int M,
                const int C,
@@ -148,23 +161,24 @@ void reference(const T * __restrict__ X,
                const int Hout,
                const int Wout)
 {
-  for(int n = 0; n < N; n++)
-    for(int m = 0; m < M; m++)
-      for(int h = 0; h < Hout; h++)
-        for(int w = 0; w < Wout; w++) {
+  for (int n = 0; n < N; n++)
+    for (int m = 0; m < M; m++)
+      for (int h = 0; h < Hout; h++)
+        for (int w = 0; w < Wout; w++)
+        {
           Y[OI(n, m, h, w)] = 0;
-          for(int c = 0; c < C; c++)
-            for(int p = 0; p < K; p++)
-              for(int q = 0; q < K; q++)
-                Y[OI(n, m, h, w)] += X[II(n, c, h+p, w+q)] * W[WI(m, c, p, q)];
+          for (int c = 0; c < C; c++)
+            for (int p = 0; p < K; p++)
+              for (int q = 0; q < K; q++)
+                Y[OI(n, m, h, w)] += X[II(n, c, h + p, w + q)] * W[WI(m, c, p, q)];
         }
 }
 
 template <typename T>
 void conv3D(const int N, const int C, const int M, const int Win, const int Hin, const int K, const int repeat)
 {
-  const int Hout = Hin-K+1;
-  const int Wout = Win-K+1;
+  const int Hout = Hin - K + 1;
+  const int Wout = Win - K + 1;
 
   size_t X_size = N * C * Hin * Win;
   size_t W_size = M * C * K * K;
@@ -181,10 +195,13 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
 
   srand(123);
 
-  for (size_t i = 0; i < W_size; i++) W[i] = rand() % 31; 
-  for (size_t i = 0; i < X_size; i++) X[i] = rand() % 13;
+  for (size_t i = 0; i < W_size; i++)
+    W[i] = rand() % 31;
+  for (size_t i = 0; i < X_size; i++)
+    X[i] = rand() % 13;
 
-  for (size_t i = 0; i < Y_size; i++) {
+  for (size_t i = 0; i < Y_size; i++)
+  {
     Y[i] = -1;
     Y_ref[i] = -1;
   }
@@ -222,14 +239,45 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
 
   q.wait();
 
+  auto launch_kernel_s1 = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<3>(grids_s1 * blocks, blocks),
+                                [=](sycl::nd_item<3> item)
+                                {
+                                  conv3d_s1(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
+                                }); });
+  };
+
+  auto launch_kernel_s2 = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<3>(grids_s2 * blocks, blocks),
+                                [=](sycl::nd_item<3> item)
+                                {
+                                  conv3d_s2(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
+                                }); });
+  };
+
+  auto launch_kernel_s3 = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<3>(grids_s3 * blocks, blocks),
+                                [=](sycl::nd_item<3> item)
+                                {
+                                  conv3d_s3(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
+                                }); });
+  };
+
+  launch_kernel_s1();
+  launch_kernel_s2();
+  launch_kernel_s3();
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&](sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<3>(grids_s1 * blocks, blocks),
-                       [=](sycl::nd_item<3> item) {
-        conv3d_s1(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_s1();
   }
 
   q.wait();
@@ -242,13 +290,9 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
   verify(Y, Y_ref, Y_size);
 
   start = std::chrono::steady_clock::now();
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&](sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<3>(grids_s2 * blocks, blocks),
-                       [=](sycl::nd_item<3> item) {
-        conv3d_s2(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_s2();
   }
 
   q.wait();
@@ -261,13 +305,9 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
   verify(Y, Y_ref, Y_size);
 
   start = std::chrono::steady_clock::now();
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&](sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<3>(grids_s3 * blocks, blocks),
-                       [=](sycl::nd_item<3> item) {
-        conv3d_s3(dX, dW, dY, C, M, K, Hin, Win, Hout, Wout, W_grid, item);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_s3();
   }
 
   q.wait();
@@ -280,7 +320,7 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
   verify(Y, Y_ref, Y_size);
 
 #ifdef ONEDNN_CONV
-  #include "conv3d_s4.cpp"
+#include "conv3d_s4.cpp"
   q.memcpy(Y, dY, Y_bytes).wait();
   verify(Y, Y_ref, Y_size);
 #endif
@@ -294,8 +334,10 @@ void conv3D(const int N, const int C, const int M, const int Win, const int Hin,
   sycl::free(dY, q);
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 8) {
+int main(int argc, char *argv[])
+{
+  if (argc != 8)
+  {
     printf("Usage: %s <batch size:N> <input channels:C> <output feature maps:M>", argv[0]);
     printf(" <input width:Win> <input height:Hin> <kernel size:K> <repeat>\n");
     return 1;

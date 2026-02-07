@@ -38,7 +38,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 // Helper functions
 
 // This function displays correct usage and parameters
-void usage(std::string programName) {
+void usage(std::string programName)
+{
   std::cout << " Incorrect number of parameters " << std::endl;
   std::cout << " Usage: ";
   std::cout << programName << " <Number of iterations within the kernel> ";
@@ -47,10 +48,13 @@ void usage(std::string programName) {
 
 // This function prints a 2D matrix
 template <typename T>
-void print_matrix(T** matrix, size_t size_X, size_t size_Y) {
+void print_matrix(T **matrix, size_t size_X, size_t size_Y)
+{
   std::cout << std::endl;
-  for (size_t i = 0; i < size_X; ++i) {
-    for (size_t j = 0; j < size_Y; ++j) {
+  for (size_t i = 0; i < size_X; ++i)
+  {
+    for (size_t j = 0; j < size_Y; ++j)
+    {
       std::cout << std::setw(3) << matrix[i][j] << " ";
     }
     std::cout << std::endl;
@@ -59,19 +63,22 @@ void print_matrix(T** matrix, size_t size_X, size_t size_Y) {
 
 // This function prints a vector
 template <typename T>
-void print_vector(T* vector, size_t n) {
+void print_vector(T *vector, size_t n)
+{
   std::cout << std::endl;
-  for (size_t i = 0; i < n; ++i) {
+  for (size_t i = 0; i < n; ++i)
+  {
     std::cout << vector[i] << " ";
   }
   std::cout << std::endl;
 }
 
 // This function distributes simulation work across workers
-void motion_device(float* particleX, float* particleY,
-                   float* randomX, float* randomY, int** grid, size_t grid_size,
+void motion_device(float *particleX, float *particleY,
+                   float *randomX, float *randomY, int **grid, size_t grid_size,
                    size_t n_particles, int nIterations, float radius,
-                   size_t* map, int nRepeat) {
+                   size_t *map, int nRepeat)
+{
 
 #ifdef USE_GPU
   sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
@@ -101,13 +108,84 @@ void motion_device(float* particleX, float* particleY,
   float *d_particleY = sycl::malloc_device<float>(n_particles, q);
   size_t *d_map = sycl::malloc_device<size_t>(map_size, q);
 
-  sycl::range<1> gws ((n_particles + 255) / 256 * 256);
-  sycl::range<1> lws (256);
+  sycl::range<1> gws((n_particles + 255) / 256 * 256);
+  sycl::range<1> lws(256);
+
+  auto launch_kernel_motionsim = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for<class motionsim>(
+                   sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                   {
+                       size_t ii = item.get_global_id(0);
+                       if (ii >= n_particles)
+                         return;
+
+                       // Start iterations
+                       // Each iteration:
+                       //  1. Updates the position of all water molecules
+                       //  2. Checks if water molecule is inside a cell or not.
+                       //  3. Updates counter in cells array
+                       float pX = d_particleX[ii];
+                       float pY = d_particleY[ii];
+                       size_t map_base = ii * grid_size * grid_size;
+                       size_t iter = 0;
+                       while (iter < nIterations)
+                       {
+                         // Computes random displacement for each molecule
+                         // This example shows random distances between
+                         // -0.05 units and 0.05 units in both X and Y directions
+                         // Moves each water molecule by a random vector
+
+                         float randnumX = d_randomX[iter * n_particles + ii];
+                         float randnumY = d_randomY[iter * n_particles + ii];
+
+                         // Transform the scaled random numbers into small displacements
+                         float displacementX = (float)randnumX / 1000.0f - 0.0495f;
+                         float displacementY = (float)randnumY / 1000.0f - 0.0495f;
+
+                         // Move particles using random displacements
+                         pX += displacementX;
+                         pY += displacementY;
+
+                         // Compute distances from particle position to grid point
+                         float dX = pX - sycl::trunc(pX);
+                         float dY = pY - sycl::trunc(pY);
+
+                         // Compute grid point indices
+                         int iX = sycl::floor(pX);
+                         int iY = sycl::floor(pY);
+
+                         // Check if particle is still in computation grid
+                         if ((pX < grid_size) & (pY < grid_size) & (pX >= 0) & (pY >= 0))
+                         {
+                           // Check if particle is (or remained) inside cell.
+                           // Increment cell counter in map array if so
+                           if (dX * dX + dY * dY <= radius * radius)
+                             // The map array is organized as (particle, y, x)
+                             d_map[map_base + iY * grid_size + iX]++;
+                         }
+
+                         iter++;
+                       } // Next iteration
+
+                       d_particleX[ii] = pX;
+                       d_particleY[ii] = pY; }); });
+  };
+
+  // warmup
+  q.memcpy(d_particleX, particleX, n_particles * sizeof(float));
+  q.memcpy(d_particleY, particleY, n_particles * sizeof(float));
+  q.memcpy(d_map, map, map_size * sizeof(size_t));
+
+  q.wait();
+  launch_kernel_motionsim();
+  q.wait();
 
   double time_total = 0.0;
 
-  for (int i = 0; i < nRepeat; i++) {
-
+  for (int i = 0; i < nRepeat; i++)
+  {
     q.memcpy(d_particleX, particleX, n_particles * sizeof(float));
     q.memcpy(d_particleY, particleY, n_particles * sizeof(float));
     q.memcpy(d_map, map, map_size * sizeof(size_t));
@@ -115,64 +193,8 @@ void motion_device(float* particleX, float* particleY,
     q.wait();
     auto start = std::chrono::steady_clock::now();
 
-    q.submit([&](sycl::handler& cgh) {
-      cgh.parallel_for<class motionsim>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        size_t ii = item.get_global_id(0);
-        if (ii >= n_particles) return;
-
-        // Start iterations
-        // Each iteration:
-        //  1. Updates the position of all water molecules
-        //  2. Checks if water molecule is inside a cell or not.
-        //  3. Updates counter in cells array
-        float pX = d_particleX[ii];
-        float pY = d_particleY[ii];
-        size_t map_base = ii * grid_size * grid_size;
-        size_t iter = 0;
-        while (iter < nIterations) {
-          // Computes random displacement for each molecule
-          // This example shows random distances between
-          // -0.05 units and 0.05 units in both X and Y directions
-          // Moves each water molecule by a random vector
-
-          float randnumX = d_randomX[iter * n_particles + ii];
-          float randnumY = d_randomY[iter * n_particles + ii];
-
-          // Transform the scaled random numbers into small displacements
-          float displacementX = (float)randnumX / 1000.0f - 0.0495f;
-          float displacementY = (float)randnumY / 1000.0f - 0.0495f;
-
-          // Move particles using random displacements
-          pX += displacementX;
-          pY += displacementY;
-
-          // Compute distances from particle position to grid point
-          float dX = pX - sycl::trunc(pX);
-          float dY = pY - sycl::trunc(pY);
-
-          // Compute grid point indices
-          int iX = sycl::floor(pX);
-          int iY = sycl::floor(pY);
-
-          // Check if particle is still in computation grid
-          if ((pX < grid_size) & (pY < grid_size) & (pX >= 0) & (pY >= 0)) {
-            // Check if particle is (or remained) inside cell.
-            // Increment cell counter in map array if so
-            if (dX * dX + dY * dY <= radius * radius)
-              // The map array is organized as (particle, y, x)
-              d_map[map_base + iY * grid_size + iX]++;
-          }
-
-          iter++;
-        }  // Next iteration
-
-        d_particleX[ii] = pX;
-        d_particleY[ii] = pY;
-
-      });
-    }).wait();
-
+    launch_kernel_motionsim();
+    q.wait();
     auto end = std::chrono::steady_clock::now();
     auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
     time_total += time;
@@ -187,26 +209,31 @@ void motion_device(float* particleX, float* particleY,
   // For every cell in the grid, add all the counters from different
   // particles (workers) which are stored in the 3rd dimension of the 'map'
   // array
-  for (size_t i = 0; i < n_particles; ++i) {
-    for (size_t y = 0; y < grid_size; y++) {
-      for (size_t x = 0; x < grid_size; x++) {
-        if (map[i * grid_size * grid_size + y * grid_size + x] > 0) {
+  for (size_t i = 0; i < n_particles; ++i)
+  {
+    for (size_t y = 0; y < grid_size; y++)
+    {
+      for (size_t x = 0; x < grid_size; x++)
+      {
+        if (map[i * grid_size * grid_size + y * grid_size + x] > 0)
+        {
           grid[y][x] += map[i * grid_size * grid_size + y * grid_size + x];
         }
       }
     }
-  }  // End loop for number of particles
+  } // End loop for number of particles
 
   sycl::free(d_randomX, q);
   sycl::free(d_randomY, q);
   sycl::free(d_particleX, q);
   sycl::free(d_particleY, q);
   sycl::free(d_map, q);
-}  // End of function motion_device()
+} // End of function motion_device()
 
-
-int main(int argc, char* argv[]) {
-  if (argc != 3) {
+int main(int argc, char *argv[])
+{
+  if (argc != 3)
+  {
     usage(argv[0]);
     return 1;
   }
@@ -216,47 +243,52 @@ int main(int argc, char* argv[]) {
   int nRepeat = std::stoi(argv[2]);
 
   // Cell and Particle parameters
-  const size_t grid_size = 21;    // Size of square grid
-  const size_t n_particles = 147456;  // Number of particles
-  const float radius = 0.5;       // Cell radius = 0.5*(grid spacing)
+  const size_t grid_size = 21;       // Size of square grid
+  const size_t n_particles = 147456; // Number of particles
+  const float radius = 0.5;          // Cell radius = 0.5*(grid spacing)
 
   // Stores a grid of cells
-  int** grid = new int*[grid_size];
-  for (size_t i = 0; i < grid_size; i++) grid[i] = new int[grid_size];
+  int **grid = new int *[grid_size];
+  for (size_t i = 0; i < grid_size; i++)
+    grid[i] = new int[grid_size];
 
   // Stores all random numbers to be used in the simulation
-  float* randomX = new float[n_particles * nIterations];
-  float* randomY = new float[n_particles * nIterations];
+  float *randomX = new float[n_particles * nIterations];
+  float *randomY = new float[n_particles * nIterations];
 
   // Stores X and Y position of particles in the cell grid
-  float* particleX = new float[n_particles];
-  float* particleY = new float[n_particles];
+  float *particleX = new float[n_particles];
+  float *particleY = new float[n_particles];
 
   // 'map' array replicates grid to be used by each particle
   const size_t MAP_SIZE = n_particles * grid_size * grid_size;
-  size_t* map = new size_t[MAP_SIZE];
-  size_t* map_ref = new size_t[MAP_SIZE];
+  size_t *map = new size_t[MAP_SIZE];
+  size_t *map_ref = new size_t[MAP_SIZE];
 
   // Initialize arrays
-  for (size_t i = 0; i < n_particles; i++) {
+  for (size_t i = 0; i < n_particles; i++)
+  {
     // Initial position of particles in cell grid
     particleX[i] = 10.0;
     particleY[i] = 10.0;
 
-    for (size_t y = 0; y < grid_size; y++) {
-      for (size_t x = 0; x < grid_size; x++) {
+    for (size_t y = 0; y < grid_size; y++)
+    {
+      for (size_t x = 0; x < grid_size; x++)
+      {
         map[i * grid_size * grid_size + y * grid_size + x] = 0;
         map_ref[i * grid_size * grid_size + y * grid_size + x] = 0;
       }
     }
   }
 
-  for (size_t y = 0; y < grid_size; y++) {
-    for (size_t x = 0; x < grid_size; x++) {
+  for (size_t y = 0; y < grid_size; y++)
+  {
+    for (size_t x = 0; x < grid_size; x++)
+    {
       grid[y][x] = 0;
     }
   }
-
 
   // Compute vectors of random values for X and Y directions
   // Set the seed for rand() function.
@@ -264,7 +296,8 @@ int main(int argc, char* argv[]) {
   srand(17);
   const size_t scale = 100; // Scale of random numbers
 
-  for (size_t i = 0; i < n_particles * nIterations; i++) {
+  for (size_t i = 0; i < n_particles * nIterations; i++)
+  {
     randomX[i] = rand() % scale;
     randomY[i] = rand() % scale;
   }
@@ -286,21 +319,25 @@ int main(int argc, char* argv[]) {
               n_particles, nIterations, radius, map_ref, nRepeat);
 
   size_t count = 0;
-  for (size_t i = 0; i < MAP_SIZE; i++) {
-    if (map[i] != map_ref[i]) count++; 
+  for (size_t i = 0; i < MAP_SIZE; i++)
+  {
+    if (map[i] != map_ref[i])
+      count++;
   }
   std::cout << (count <= 2 ? "PASS" : "FAIL") << std::endl;
 
 #ifdef DEBUG
   // Displays final grid only if grid small.
-  if (grid_size <= 64) {
+  if (grid_size <= 64)
+  {
     std::cout << "\n ********************** OUTPUT GRID: " << std::endl;
     print_matrix<int>(grid, grid_size, grid_size);
   }
 #endif
 
   // Cleanup
-  for (size_t i = 0; i < grid_size; i++) delete grid[i];
+  for (size_t i = 0; i < grid_size; i++)
+    delete grid[i];
 
   delete[] grid;
   delete[] particleX;

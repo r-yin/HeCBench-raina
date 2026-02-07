@@ -7,23 +7,24 @@
 #include "reference.h"
 
 #ifdef __NVPTX__
-  #include <sycl/ext/oneapi/experimental/cuda/builtins.hpp>
-  using namespace sycl::ext::oneapi::experimental::cuda;
+#include <sycl/ext/oneapi/experimental/cuda/builtins.hpp>
+using namespace sycl::ext::oneapi::experimental::cuda;
 #else
-  #define ldg(a) (*(a))
+#define ldg(a) (*(a))
 #endif
 
 #define GPU_THREADS 256
 
-#define KERNEL_LOOP(index, range) \
-  for (int index = item.get_global_id(0);  \
-           index < (range); \
-           index += item.get_local_range(0) * item.get_group_range(0))
+#define KERNEL_LOOP(index, range)         \
+  for (int index = item.get_global_id(0); \
+       index < (range);                   \
+       index += item.get_local_range(0) * item.get_group_range(0))
 
 template <typename T>
-void SwishKernel(sycl::nd_item<1> &item, const int N, const T* X, T* Y)
+void SwishKernel(sycl::nd_item<1> &item, const int N, const T *X, T *Y)
 {
-  KERNEL_LOOP(i, N) {
+  KERNEL_LOOP(i, N)
+  {
     Y[i] = ldg(X + i) / (T(1) + sycl::exp(-ldg(X + i)));
   }
 }
@@ -32,19 +33,45 @@ template <typename T>
 void SwishGradientKernel(
     sycl::nd_item<1> &item,
     const int N,
-    const T* X,
-    const T* Y,
-    const T* dY,
-          T* dX)
+    const T *X,
+    const T *Y,
+    const T *dY,
+    T *dX)
 {
-  KERNEL_LOOP(i, N) {
+  KERNEL_LOOP(i, N)
+  {
     dX[i] = ldg(dY + i) *
             (ldg(Y + i) + (T(1) - ldg(Y + i)) / (T(1) + sycl::exp(-ldg(X + i))));
   }
 }
 
-template<typename T>
-void eval_swish (const int N, const int repeat) {
+template <typename T>
+void do_kernel_swish(sycl::queue &q, sycl::nd_range<1> nd,
+                     const int N, const T *d_X, T *d_Y)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class swish>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { SwishKernel(item, N, d_X, d_Y); }); });
+}
+
+template <typename T>
+void do_kernel_swish_grad(sycl::queue &q, sycl::nd_range<1> nd,
+                          const int N,
+                          const T *d_X,
+                          const T *d_Y,
+                          const T *d_dY,
+                          T *d_dX)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class swish_grad>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { SwishGradientKernel(item, N, d_X, d_Y, d_dY, d_dX); }); });
+}
+
+template <typename T>
+void eval_swish(const int N, const int repeat)
+{
 
 #ifdef USE_GPU
   sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
@@ -54,16 +81,17 @@ void eval_swish (const int N, const int repeat) {
 
   size_t size_bytes = N * sizeof(T);
 
-  T *h_X  = (T*) malloc (size_bytes);
-  T *h_Y  = (T*) malloc (size_bytes);
-  T *h_dY = (T*) malloc (size_bytes);
-  T *h_dX = (T*) malloc (size_bytes);
-  T *r_Y  = (T*) malloc (size_bytes);
-  T *r_dX = (T*) malloc (size_bytes);
+  T *h_X = (T *)malloc(size_bytes);
+  T *h_Y = (T *)malloc(size_bytes);
+  T *h_dY = (T *)malloc(size_bytes);
+  T *h_dX = (T *)malloc(size_bytes);
+  T *r_Y = (T *)malloc(size_bytes);
+  T *r_dX = (T *)malloc(size_bytes);
 
-  std::default_random_engine gen (123);
-  std::uniform_real_distribution<float> distr (-2.f, 2.f);
-  for (int i = 0; i < N; i++) {
+  std::default_random_engine gen(123);
+  std::uniform_real_distribution<float> distr(-2.f, 2.f);
+  for (int i = 0; i < N; i++)
+  {
     h_X[i] = distr(gen);
     h_dY[i] = distr(gen);
   }
@@ -79,19 +107,19 @@ void eval_swish (const int N, const int repeat) {
 
   d_dX = sycl::malloc_device<T>(N, q);
 
-  sycl::range<1> gws ((N + GPU_THREADS - 1) / GPU_THREADS * GPU_THREADS);
-  sycl::range<1> lws (GPU_THREADS);
-
+  sycl::range<1> gws((N + GPU_THREADS - 1) / GPU_THREADS * GPU_THREADS);
+  sycl::range<1> lws(GPU_THREADS);
   q.wait();
+
+  // warmup
+  do_kernel_swish(q, sycl::nd_range<1>(gws, lws), N, d_X, d_Y);
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class swish>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        SwishKernel(item, N, d_X, d_Y);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_swish(q, sycl::nd_range<1>(gws, lws), N, d_X, d_Y);
   }
 
   q.wait();
@@ -100,15 +128,15 @@ void eval_swish (const int N, const int repeat) {
   printf("Average execution time of Swish kernel: %f (us)\n", (time * 1e-3f) / repeat);
   fflush(stdout);
 
+  // warmup
+  do_kernel_swish_grad(q, sycl::nd_range<1>(gws, lws), N, d_X, d_Y, d_dY, d_dX);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class swish_grad>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        SwishGradientKernel(item, N, d_X, d_Y, d_dY, d_dX);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_swish_grad(q, sycl::nd_range<1>(gws, lws), N, d_X, d_Y, d_dY, d_dX);
   };
 
   q.wait();
@@ -122,11 +150,13 @@ void eval_swish (const int N, const int repeat) {
   q.memcpy(h_Y, d_Y, size_bytes);
   q.wait();
 
-  reference (N, h_X, r_Y, r_dX, h_dY);
+  reference(N, h_X, r_Y, r_dX, h_dY);
 
   bool ok = true;
-  for (int i = 0; i < N; i++) {
-    if (fabs(h_dX[i] - r_dX[i]) > 1e-3 || fabs(h_Y[i] - r_Y[i]) > 1e-3) {
+  for (int i = 0; i < N; i++)
+  {
+    if (fabs(h_dX[i] - r_dX[i]) > 1e-3 || fabs(h_Y[i] - r_Y[i]) > 1e-3)
+    {
       ok = false;
       break;
     }
@@ -146,9 +176,10 @@ void eval_swish (const int N, const int repeat) {
   free(r_Y);
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-  if (argc != 3) {
+  if (argc != 3)
+  {
     printf("Usage: %s <number of elements> <repeat>\n", argv[0]);
     return 1;
   }

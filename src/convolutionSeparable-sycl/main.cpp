@@ -17,8 +17,9 @@
 
 int main(int argc, char **argv)
 {
-  if (argc != 4) {
-    printf("Usage: %s <image width> <image height> <repeat>\n", argv[0]); 
+  if (argc != 4)
+  {
+    printf("Usage: %s <image width> <image height> <repeat>\n", argv[0]);
     return 1;
   }
   const unsigned int imageW = atoi(argv[1]);
@@ -29,17 +30,17 @@ int main(int argc, char **argv)
   const size_t imageSize = (size_t)imageW * imageH;
   const size_t imageSize_bytes = imageSize * sizeof(float);
 
-  float* h_Kernel    = (float*)malloc(kernelSize_bytes);
-  float* h_Input     = (float*)malloc(imageSize_bytes);
-  float* h_Buffer    = (float*)malloc(imageSize_bytes);
-  float* h_OutputCPU = (float*)malloc(imageSize_bytes);
-  float* h_OutputGPU = (float*)malloc(imageSize_bytes);
+  float *h_Kernel = (float *)malloc(kernelSize_bytes);
+  float *h_Input = (float *)malloc(imageSize_bytes);
+  float *h_Buffer = (float *)malloc(imageSize_bytes);
+  float *h_OutputCPU = (float *)malloc(imageSize_bytes);
+  float *h_OutputGPU = (float *)malloc(imageSize_bytes);
 
   srand(2009);
-  for(unsigned int i = 0; i < KERNEL_LENGTH; i++)
+  for (unsigned int i = 0; i < KERNEL_LENGTH; i++)
     h_Kernel[i] = (float)(rand() % 16);
 
-  for(unsigned int i = 0; i < imageW * imageH; i++)
+  for (unsigned int i = 0; i < imageW * imageH; i++)
     h_Input[i] = (float)(rand() % 16);
 
 #ifdef USE_GPU
@@ -57,7 +58,7 @@ int main(int argc, char **argv)
   float *d_Buffer = sycl::malloc_device<float>(imageSize, q);
   float *d_Output = sycl::malloc_device<float>(imageSize, q);
 
-  //Just a single run or a warmup iteration
+  // Just a single run or a warmup iteration
   convolutionRows(
       q,
       d_Buffer,
@@ -79,7 +80,8 @@ int main(int argc, char **argv)
   q.wait();
   auto start = std::chrono::steady_clock::now();
 
-  for(int iter = 0; iter < numIterations; iter++){
+  for (int iter = 0; iter < numIterations; iter++)
+  {
     convolutionRows(
         q,
         d_Buffer,
@@ -107,12 +109,13 @@ int main(int argc, char **argv)
 
   q.memcpy(h_OutputGPU, d_Output, imageSize_bytes).wait();
 
-  printf("Comparing against Host/C++ computation...\n"); 
+  printf("Comparing against Host/C++ computation...\n");
   convolutionRowHost(h_Buffer, h_Input, h_Kernel, imageW, imageH, KERNEL_RADIUS);
   convolutionColumnHost(h_OutputCPU, h_Buffer, h_Kernel, imageW, imageH, KERNEL_RADIUS);
   double sum = 0, delta = 0;
   double L2norm;
-  for(unsigned int i = 0; i < imageW * imageH; i++){
+  for (unsigned int i = 0; i < imageW * imageH; i++)
+  {
     delta += (h_OutputCPU[i] - h_OutputGPU[i]) * (h_OutputCPU[i] - h_OutputGPU[i]);
     sum += h_OutputCPU[i] * h_OutputCPU[i];
   }

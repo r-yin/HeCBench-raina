@@ -36,10 +36,11 @@ void vectorAddGPU(float *__restrict a,
                   float *__restrict b,
                   float *__restrict c,
                   int N,
-                  sycl::nd_item<1> &item) 
+                  sycl::nd_item<1> &item)
 {
   int idx = item.get_global_id(0);
-  if (idx < N) {
+  if (idx < N)
+  {
     c[idx] = a[idx] + b[idx];
   }
 }
@@ -48,33 +49,40 @@ void vectorAddGPU(float *__restrict a,
 #define MEMORY_ALIGNMENT 4096
 #define ALIGN_UP(x, size) (((size_t)x + (size - 1)) & (~(size - 1)))
 
-void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repeat) {
+void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repeat)
+{
   int n, nelem;
   size_t bytes;
-  float *a, *b, *c;       // Pinned memory allocated on the CPU
+  float *a, *b, *c; // Pinned memory allocated on the CPU
   float *a_UA = nullptr,
         *b_UA = nullptr,
-        *c_UA = nullptr;  // Non-4K Aligned Pinned memory on the CPU
+        *c_UA = nullptr; // Non-4K Aligned Pinned memory on the CPU
   float errorNorm, refNorm, ref, diff;
 
-  if (bGenericSharedMemory) {
+  if (bGenericSharedMemory)
+  {
     printf("> Using Generic Shared Memory (malloc_shared)\n");
-  } else {
+  }
+  else
+  {
     printf("> Using Aligned Allocated Shared Memory (aligned_alloc_shared)\n");
   }
 
-  if (warmup) printf("Warmup...\n");
+  if (warmup)
+    printf("Warmup...\n");
 
   // Allocate mapped CPU memory.
 
-  for (nelem = 1024*1024; nelem <= (1024*1024*64); nelem = nelem*2) {
+  for (nelem = 1024 * 1024; nelem <= (1024 * 1024 * 64); nelem = nelem * 2)
+  {
 
     if (!warmup)
       printf("\nvector length = %d\n", nelem);
 
     bytes = nelem * sizeof(float);
 
-    if (bGenericSharedMemory) {
+    if (bGenericSharedMemory)
+    {
       auto start = std::chrono::steady_clock::now();
 
       a_UA = (float *)sycl::malloc_shared(bytes + MEMORY_ALIGNMENT, q);
@@ -90,7 +98,9 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
       auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
       if (!warmup)
         printf("Memory allocation (malloc_shared): %lf ms\n", time * 1e-6);
-    } else {
+    }
+    else
+    {
       auto start = std::chrono::steady_clock::now();
       a = (float *)sycl::aligned_alloc_shared(MEMORY_ALIGNMENT, bytes, q);
       b = (float *)sycl::aligned_alloc_shared(MEMORY_ALIGNMENT, bytes, q);
@@ -102,20 +112,21 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
     }
 
     // Initialize the vectors
-    for (n = 0; n < nelem; n++) {
+    for (n = 0; n < nelem; n++)
+    {
       a[n] = rand() / (float)RAND_MAX;
       b[n] = rand() / (float)RAND_MAX;
     }
 
     // Call the GPU kernel using the pointers residing in shared memory.
-    sycl::range<1> lws (256);
-    sycl::range<1> gws (256 * (unsigned int)ceil(nelem / 256.f));
+    sycl::range<1> lws(256);
+    sycl::range<1> gws(256 * (unsigned int)ceil(nelem / 256.f));
 
     auto start = std::chrono::steady_clock::now();
-    for (n = 0; n < repeat; n++) {
-      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-        vectorAddGPU(a, b, c, nelem, item);
-      });
+    for (n = 0; n < repeat; n++)
+    {
+      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                     { vectorAddGPU(a, b, c, nelem, item); });
     }
     q.wait();
     auto end = std::chrono::steady_clock::now();
@@ -123,14 +134,16 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
 
     if (!warmup)
       printf("Average kernel execution time: %lf ms\n", time * 1e-6 / repeat);
-      fflush(stdout);
+    fflush(stdout);
 
     // Compare the results
-    if (warmup) {
+    if (warmup)
+    {
       errorNorm = 0.f;
       refNorm = 0.f;
 
-      for (n = 0; n < nelem; n++) {
+      for (n = 0; n < nelem; n++)
+      {
         ref = a[n] + b[n];
         diff = c[n] - ref;
         errorNorm += diff * diff;
@@ -145,7 +158,8 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
 
     // Memory clean up
 
-    if (bGenericSharedMemory) {
+    if (bGenericSharedMemory)
+    {
       auto start = std::chrono::steady_clock::now();
       sycl::free(a_UA, q);
       sycl::free(b_UA, q);
@@ -154,7 +168,9 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
       auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
       if (!warmup)
         printf("Memory deallocation (free): %lf ms\n", time * 1e-6);
-    } else {
+    }
+    else
+    {
       auto start = std::chrono::steady_clock::now();
       sycl::free(a, q);
       sycl::free(b, q);
@@ -165,11 +181,14 @@ void eval(sycl::queue &q, bool warmup, bool bGenericSharedMemory, const int repe
         printf("Memory deallocation (free): %lf ms\n", time * 1e-6);
     }
   }
-  if (warmup) printf("Done.\n");
+  if (warmup)
+    printf("Done.\n");
 }
 
-int main(int argc, char **argv) {
-  if (argc != 2) {
+int main(int argc, char **argv)
+{
+  if (argc != 2)
+  {
     printf("Usage: %s <repeat>\n", argv[0]);
     return 1;
   }
@@ -184,11 +203,11 @@ int main(int argc, char **argv) {
   bool bGenericSharedMemory;
 
   bGenericSharedMemory = true;
-  eval(q, true, bGenericSharedMemory, repeat); 
-  eval(q, false, bGenericSharedMemory, repeat); 
+  eval(q, true, bGenericSharedMemory, repeat);
+  eval(q, false, bGenericSharedMemory, repeat);
 
   bGenericSharedMemory = false;
-  eval(q, true, bGenericSharedMemory, repeat); 
-  eval(q, false, bGenericSharedMemory, repeat); 
+  eval(q, true, bGenericSharedMemory, repeat);
+  eval(q, false, bGenericSharedMemory, repeat);
   return 0;
 }

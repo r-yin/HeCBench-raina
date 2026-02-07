@@ -6,15 +6,16 @@
 #include "reference.h"
 
 template <typename T>
-void concat (sycl::nd_item<1> &item,
-             const T *__restrict inp1,
-             const T *__restrict inp2,
-                   T *output,
-             int sz0, int sz2, int sz1_1, int sz1_2)
+void concat(sycl::nd_item<1> &item,
+            const T *__restrict inp1,
+            const T *__restrict inp2,
+            T *output,
+            int sz0, int sz2, int sz1_1, int sz1_2)
 {
   int nele = sz0 * sz2 * (sz1_1 + sz1_2);
   int idx = item.get_global_id(0);
-  if (idx >= nele) return;
+  if (idx >= nele)
+    return;
 
   float *dst_ptr = (float *)output + idx;
   int idx2 = idx % sz2;
@@ -23,10 +24,13 @@ void concat (sycl::nd_item<1> &item,
   int idx0 = idx / (sz1_1 + sz1_2);
   float *src_ptr;
   int sz1;
-  if (idx1 < sz1_1) {
+  if (idx1 < sz1_1)
+  {
     sz1 = sz1_1;
     src_ptr = (float *)inp1;
-  } else {
+  }
+  else
+  {
     idx1 -= sz1_1;
     sz1 = sz1_2;
     src_ptr = (float *)inp2;
@@ -35,9 +39,10 @@ void concat (sycl::nd_item<1> &item,
   *dst_ptr = *src_ptr;
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-  if (argc != 2) {
+  if (argc != 2)
+  {
     printf("Usage: %s <repeat>\n", argv[0]);
     return 1;
   }
@@ -49,7 +54,8 @@ int main(int argc, char* argv[])
   sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
 #endif
 
-  for (int nhead = 6; nhead <= 48; nhead *= 2) {
+  for (int nhead = 6; nhead <= 48; nhead *= 2)
+  {
     srand(nhead);
 
     const int seq_len = 1024;
@@ -79,17 +85,19 @@ int main(int argc, char* argv[])
     float size_bytes = 2 * outp_size_bytes * 1e-9;
     printf("Total device memory usage (GB) = %.2f\n", size_bytes);
 
-    float *inp1 = (float*) malloc (inp1_size_bytes);
-    float *inp2 = (float*) malloc (inp2_size_bytes);
-    float *outp = (float*) malloc (outp_size_bytes);
-    float *outp_ref = (float*) malloc (outp_size_bytes);
+    float *inp1 = (float *)malloc(inp1_size_bytes);
+    float *inp2 = (float *)malloc(inp2_size_bytes);
+    float *outp = (float *)malloc(outp_size_bytes);
+    float *outp_ref = (float *)malloc(outp_size_bytes);
 
-    for (size_t i = 0; i < inp1_size; i++) {
-      inp1[i] = rand() % inp1_size; 
+    for (size_t i = 0; i < inp1_size; i++)
+    {
+      inp1[i] = rand() % inp1_size;
     }
 
-    for (size_t i = 0; i < inp2_size; i++) {
-      inp2[i] = rand() % inp2_size; 
+    for (size_t i = 0; i < inp2_size; i++)
+    {
+      inp2[i] = rand() % inp2_size;
     }
 
     float *d_inp1, *d_inp2, *d_outp;
@@ -102,33 +110,31 @@ int main(int argc, char* argv[])
 
     const size_t n = batch_size * beam_size * nhead * head_dim * (sl1 + sl2);
     const size_t nblock = (n + 255) / 256;
-    sycl::range<1> gws (nblock * 256);
-    sycl::range<1> lws (256);
+    sycl::range<1> gws(nblock * 256);
+    sycl::range<1> lws(256);
 
+    auto launch_kernel_eval = [&]()
+    {
+      q.submit([&](sycl::handler &cgh)
+               { cgh.parallel_for<class warmup>(
+                     sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                     { concat(item, d_inp1, d_inp2, d_outp, batch_size * beam_size * nhead, head_dim, sl1, sl2); }); });
+    };
     // warmup and verify
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class warmup>(
-      sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        concat(item, d_inp1, d_inp2, d_outp, batch_size * beam_size * nhead, head_dim, sl1, sl2);
-      });
-    });
+    launch_kernel_eval();
 
     concat_cpu(
-      inp1, inp2, outp_ref, batch_size * beam_size * nhead, head_dim, sl1, sl2);
+        inp1, inp2, outp_ref, batch_size * beam_size * nhead, head_dim, sl1, sl2);
 
-    q.memcpy (outp, d_outp, outp_size_bytes).wait();
+    q.memcpy(outp, d_outp, outp_size_bytes).wait();
     int error = memcmp(outp_ref, outp, outp_size_bytes);
     printf("%s\n", error ? "FAIL" : "PASS");
 
     auto start = std::chrono::steady_clock::now();
 
-    for (int i = 0; i < repeat; i++) {
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class eval>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-          concat(item, d_inp1, d_inp2, d_outp, batch_size * beam_size * nhead, head_dim, sl1, sl2);
-        });
-      });
+    for (int i = 0; i < repeat; i++)
+    {
+      launch_kernel_eval();
     }
 
     q.wait();

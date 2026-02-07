@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MIT
 // =============================================================
 
-// ISO2DFD: the 2D-Finite-Difference-Wave Propagation, 
+// ISO2DFD: the 2D-Finite-Difference-Wave Propagation,
 //
 // ISO2DFD is a finite difference stencil kernel for solving the 2D acoustic
 // isotropic wave equation. Kernels in this sample are implemented as 2nd order
@@ -14,7 +14,6 @@
 //
 // A complete online tutorial for this code sample can be found at :
 // https://software.intel.com/en-us/articles/code-sample-two-dimensional-finite-difference-wave-propagation-in-isotropic-media-iso2dfd
-
 
 #include <fstream>
 #include <iostream>
@@ -27,7 +26,8 @@
  * Host-Code
  * Utility function to display input arguments
  */
-void usage(std::string programName) {
+void usage(std::string programName)
+{
   std::cout << " Incorrect parameters " << std::endl;
   std::cout << " Usage: ";
   std::cout << programName << " n1 n2 Iterations " << std::endl
@@ -40,20 +40,23 @@ void usage(std::string programName) {
  * Host-Code
  * Function used for initialization
  */
-void initialize(float* ptr_prev, float* ptr_next, float* ptr_vel, size_t nRows,
-                size_t nCols) {
+void initialize(float *ptr_prev, float *ptr_next, float *ptr_vel, size_t nRows,
+                size_t nCols)
+{
   std::cout << "Initializing ... " << std::endl;
 
   // Define source wavelet
   float wavelet[12] = {0.016387336, -0.041464937, -0.067372555, 0.386110067,
-                       0.812723635, 0.416998396,  0.076488599,  -0.059434419,
-                       0.023680172, 0.005611435,  0.001823209,  -0.000720549};
+                       0.812723635, 0.416998396, 0.076488599, -0.059434419,
+                       0.023680172, 0.005611435, 0.001823209, -0.000720549};
 
   // Initialize arrays
-  for (size_t i = 0; i < nRows; i++) {
+  for (size_t i = 0; i < nRows; i++)
+  {
     size_t offset = i * nCols;
 
-    for (size_t k = 0; k < nCols; k++) {
+    for (size_t k = 0; k < nCols; k++)
+    {
       ptr_prev[offset + k] = 0.0f;
       ptr_next[offset + k] = 0.0f;
       // pre-compute squared value of sample wave velocity v*v (v = 1500 m/s)
@@ -61,10 +64,13 @@ void initialize(float* ptr_prev, float* ptr_next, float* ptr_vel, size_t nRows,
     }
   }
   // Add a source to initial wavefield as an initial condition
-  for (int s = 11; s >= 0; s--) {
-    for (size_t i = nRows / 2 - s; i < nRows / 2 + s; i++) {
+  for (int s = 11; s >= 0; s--)
+  {
+    for (size_t i = nRows / 2 - s; i < nRows / 2 + s; i++)
+    {
       size_t offset = i * nCols;
-      for (size_t k = nCols / 2 - s; k < nCols / 2 + s; k++) {
+      for (size_t k = nCols / 2 - s; k < nCols / 2 + s; k++)
+      {
         ptr_prev[offset + k] = wavelet[s];
       }
     }
@@ -76,23 +82,29 @@ void initialize(float* ptr_prev, float* ptr_next, float* ptr_vel, size_t nRows,
  * Utility function to calculate L2-norm between resulting buffer and reference
  * buffer
  */
-bool within_epsilon(float* output, float* reference, const size_t dimx,
+bool within_epsilon(float *output, float *reference, const size_t dimx,
                     const size_t dimy, const unsigned int radius,
-                    const float delta = 0.01f) {
-  FILE* fp = fopen("./error_diff.txt", "w");
-  if (!fp) fp = stderr;
+                    const float delta = 0.01f)
+{
+  FILE *fp = fopen("./error_diff.txt", "w");
+  if (!fp)
+    fp = stderr;
 
   bool error = false;
-  //float abs_delta = fabsf(delta);
+  // float abs_delta = fabsf(delta);
   double norm2 = 0;
 
-  for (size_t iy = 0; iy < dimy; iy++) {
-    for (size_t ix = 0; ix < dimx; ix++) {
+  for (size_t iy = 0; iy < dimy; iy++)
+  {
+    for (size_t ix = 0; ix < dimx; ix++)
+    {
       if (ix >= radius && ix < (dimx - radius) && iy >= radius &&
-          iy < (dimy - radius)) {
+          iy < (dimy - radius))
+      {
         float difference = fabsf(*reference - *output);
         norm2 += difference * difference;
-        if (difference > delta) {
+        if (difference > delta)
+        {
           error = true;
           fprintf(fp, " ERROR: (%zu,%zu)\t%e instead of %e (|e|=%e)\n", ix, iy,
                   *output, *reference, difference);
@@ -104,9 +116,11 @@ bool within_epsilon(float* output, float* reference, const size_t dimx,
     }
   }
 
-  if (fp != stderr) fclose(fp);
+  if (fp != stderr)
+    fclose(fp);
   norm2 = std::sqrt(norm2);
-  if (error) printf("error (Euclidean norm): %.9e\n", norm2);
+  if (error)
+    printf("error (Euclidean norm): %.9e\n", norm2);
   return error;
 }
 
@@ -115,12 +129,16 @@ bool within_epsilon(float* output, float* reference, const size_t dimx,
  * CPU implementation for wavefield modeling
  * Updates wavefield for the number of iterations given in nIteratons parameter
  */
-void iso_2dfd_iteration_cpu(float* next, float* prev, float* vel,
+void iso_2dfd_iteration_cpu(float *next, float *prev, float *vel,
                             const float dtDIVdxy, size_t nRows, size_t nCols,
-                            int nIterations) {
-  for (unsigned int k = 0; k < nIterations; k += 1) {
-    for (size_t i = 1; i < nRows - HALF_LENGTH; i += 1) {
-      for (size_t j = 1; j < nCols - HALF_LENGTH; j += 1) {
+                            int nIterations)
+{
+  for (unsigned int k = 0; k < nIterations; k += 1)
+  {
+    for (size_t i = 1; i < nRows - HALF_LENGTH; i += 1)
+    {
+      for (size_t j = 1; j < nCols - HALF_LENGTH; j += 1)
+      {
         // Stencil code to update grid
         size_t gid = j + (i * nCols);
         float value = 0.0;
@@ -132,7 +150,7 @@ void iso_2dfd_iteration_cpu(float* next, float* prev, float* vel,
     }
 
     // Swap arrays
-    float* swap = next;
+    float *swap = next;
     next = prev;
     prev = swap;
   }
@@ -146,8 +164,9 @@ void iso_2dfd_iteration_cpu(float* next, float* prev, float* vel,
  *
  */
 void iso_2dfd_kernel(sycl::nd_item<2> &item,
-                     float* next, const float* prev, const float* vel, 
-		     const float dtDIVdxy, const int nRows, const int nCols) {
+                     float *next, const float *prev, const float *vel,
+                     const float dtDIVdxy, const int nRows, const int nCols)
+{
   // Compute global id
   // We can use the get.global.id() function of the item variable
   //   to compute global id. The 2D array is laid out in memory in row major
@@ -155,14 +174,16 @@ void iso_2dfd_kernel(sycl::nd_item<2> &item,
   size_t gidRow = item.get_global_id(0);
   size_t gidCol = item.get_global_id(1);
 
-  if (gidRow < nRows && gidCol < nCols) {
+  if (gidRow < nRows && gidCol < nCols)
+  {
 
     size_t gid = (gidRow)*nCols + gidCol;
 
     // Computation to solve wave equation in 2D
     // First check if gid is inside the effective grid (not in halo)
     if ((gidCol >= HALF_LENGTH && gidCol < nCols - HALF_LENGTH) &&
-        (gidRow >= HALF_LENGTH && gidRow < nRows - HALF_LENGTH)) {
+        (gidRow >= HALF_LENGTH && gidRow < nRows - HALF_LENGTH))
+    {
       // Stencil code to update grid point at position given by global id (gid)
       // New time step for grid point is computed based on the values of the
       //    the immediate neighbors in both the horizontal and vertical
@@ -176,13 +197,30 @@ void iso_2dfd_kernel(sycl::nd_item<2> &item,
   }
 }
 
-int main(int argc, char* argv[]) {
+void do_kernel(sycl::queue &q, sycl::nd_range<2> nd,
+               float *d_next, float *d_prev, const float *d_vel,
+               const float dtDIVdxy, const int nRows, const int nCols,
+               unsigned int k)
+{
+  q.submit([&](sycl::handler &h)
+           {
+      // Create accessors
+      h.parallel_for<class kernel_next>(
+        nd, [=](sycl::nd_item<2> item) {
+        iso_2dfd_kernel(item, k % 2 ? d_prev : d_next, 
+                              k % 2 ? d_next : d_prev,
+                              d_vel, dtDIVdxy, nRows, nCols);
+      }); });
+}
+
+int main(int argc, char *argv[])
+{
   // Arrays used to update the wavefield
-  float* prev_base;
-  float* next_base;
-  float* next_cpu;
+  float *prev_base;
+  float *next_base;
+  float *next_cpu;
   // Array to store wave velocity
-  float* vel_base;
+  float *vel_base;
 
   bool error = false;
 
@@ -190,13 +228,15 @@ int main(int argc, char* argv[]) {
   unsigned int nIterations;
 
   // Read parameters
-  try {
+  try
+  {
     nRows = std::stoi(argv[1]);
     nCols = std::stoi(argv[2]);
     nIterations = std::stoi(argv[3]);
   }
 
-  catch (...) {
+  catch (...)
+  {
     usage(argv[0]);
     return 1;
   }
@@ -236,52 +276,53 @@ int main(int argc, char* argv[]) {
   std::cout << "The Device Max Work Group Size is : " << device_wgs << std::endl;
 
   float *d_next = sycl::malloc_device<float>(nsize, q);
-  q.memcpy(d_next, next_base, sizeof(float)*nsize);
+  q.memcpy(d_next, next_base, sizeof(float) * nsize);
 
   float *d_prev = sycl::malloc_device<float>(nsize, q);
-  q.memcpy(d_prev, prev_base, sizeof(float)*nsize);
+  q.memcpy(d_prev, prev_base, sizeof(float) * nsize);
 
   float *d_vel = sycl::malloc_device<float>(nsize, q);
-  q.memcpy(d_vel, vel_base, sizeof(float)*nsize);
+  q.memcpy(d_vel, vel_base, sizeof(float) * nsize);
 
-  sycl::range<2> gws ((nRows+15)/16*16, (nCols+15)/16*16);
-  sycl::range<2> lws (16, 16);
+  sycl::range<2> gws((nRows + 15) / 16 * 16, (nCols + 15) / 16 * 16);
+  sycl::range<2> lws(16, 16);
 
   q.wait();
+
+  // warmup with k=0
+  do_kernel(q, sycl::nd_range<2>(gws, lws), d_next, d_prev, d_vel, dtDIVdxy, nRows, nCols, 0);
+  q.wait();
+  // restore initial state
+  q.memcpy(d_next, next_base, sizeof(float) * nsize);
+  q.memcpy(d_prev, prev_base, sizeof(float) * nsize);
+  q.wait();
+
   auto kstart = std::chrono::steady_clock::now();
 
   // Iterate over time steps
-  for (unsigned int k = 0; k < nIterations; k += 1) {
-
-    //    alternating the 'next' and 'prev' parameters which effectively
-    //    swaps their content at every iteration.
-    q.submit([&](sycl::handler &h) {
-      // Create accessors
-      h.parallel_for<class kernel_next>(
-        sycl::nd_range<2>(gws, lws), [=](sycl::nd_item<2> item) {
-        iso_2dfd_kernel(item, k % 2 ? d_prev : d_next, 
-                              k % 2 ? d_next : d_prev,
-                              d_vel, dtDIVdxy, nRows, nCols);
-      });
-    });
-  }  // end for
+  for (unsigned int k = 0; k < nIterations; k += 1)
+  {
+    do_kernel(q, sycl::nd_range<2>(gws, lws), d_next, d_prev, d_vel, dtDIVdxy, nRows, nCols, k);
+  } // end for
 
   q.wait();
   auto kend = std::chrono::steady_clock::now();
   auto ktime = std::chrono::duration_cast<std::chrono::nanoseconds>(kend - kstart).count();
-  std::cout << "Total kernel execution time " << ktime * 1e-6f << " (ms)" << std::endl << std::flush;
-  std::cout << "Average kernel execution time " << (ktime * 1e-3f) / nIterations << " (us)" << std::endl << std::flush;
+  std::cout << "Total kernel execution time " << ktime * 1e-6f << " (ms)" << std::endl
+            << std::flush;
+  std::cout << "Average kernel execution time " << (ktime * 1e-3f) / nIterations << " (us)" << std::endl
+            << std::flush;
 
-  q.memcpy(next_base, d_next, sizeof(float)*nsize).wait();
+  q.memcpy(next_base, d_next, sizeof(float) * nsize).wait();
 
   // Output final wavefield (computed by device) to binary file
   std::ofstream outFile;
   outFile.open("wavefield_snapshot.bin", std::ios::out | std::ios::binary);
-  outFile.write(reinterpret_cast<char*>(next_base), nsize * sizeof(float));
+  outFile.write(reinterpret_cast<char *>(next_base), nsize * sizeof(float));
   outFile.close();
 
   // Compute wavefield on CPU (for validation)
-  
+
   std::cout << "Computing wavefield in CPU .." << std::endl;
   // Re-initialize arrays
   initialize(prev_base, next_cpu, vel_base, nRows, nCols);
@@ -306,7 +347,7 @@ int main(int argc, char* argv[]) {
 
   // Output final wavefield (computed by CPU) to binary file
   outFile.open("wavefield_snapshot_cpu.bin", std::ios::out | std::ios::binary);
-  outFile.write(reinterpret_cast<char*>(next_cpu), nsize * sizeof(float));
+  outFile.write(reinterpret_cast<char *>(next_cpu), nsize * sizeof(float));
   outFile.close();
 
   std::cout << "Final wavefields (from device and CPU) written to disk"

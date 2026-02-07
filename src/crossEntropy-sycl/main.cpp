@@ -24,7 +24,7 @@
 using namespace std;
 
 // generate rand int64_t [a, b]
-#define random_int(a, b) ( rand() % (b - a) + a )
+#define random_int(a, b) (rand() % (b - a) + a)
 
 // generate rand float [0, 1]
 #define random_float() (rand() / double(RAND_MAX))
@@ -33,7 +33,7 @@ using namespace std;
 #define tolerance 4e-3
 
 // tunable thread block size
-#define threadX  64
+#define threadX 64
 #define threadBS 1
 
 int64_t errors(0);
@@ -47,20 +47,21 @@ constexpr int OutputShape = bs * H;
 
 template <typename scalar_t, typename gscalar_t>
 float loss_bwd_kernel(
-  sycl::queue& q,
-  scalar_t* log_softmax,
-  gscalar_t* grad_output,
-  gscalar_t* grad_output_neg,
-  int64_t* target, scalar_t* weight,
-  int64_t* mask, gscalar_t* grad_predict)
+    sycl::queue &q,
+    scalar_t *log_softmax,
+    gscalar_t *grad_output,
+    gscalar_t *grad_output_neg,
+    int64_t *target, scalar_t *weight,
+    int64_t *mask, gscalar_t *grad_predict)
 {
-  sycl::range<2> lws ( threadBS, threadX );
-  sycl::range<2> gws ( bs, (H + threadX - 1) / threadX * threadX );
+  sycl::range<2> lws(threadBS, threadX);
+  sycl::range<2> gws(bs, (H + threadX - 1) / threadX * threadX);
 
   auto start = std::chrono::high_resolution_clock::now();
 
-  q.submit([&](sycl::handler& h) {
-    h.parallel_for(sycl::nd_range<2> (gws, lws), [=](sycl::nd_item<2> item) { 
+  q.submit([&](sycl::handler &h)
+           { h.parallel_for(sycl::nd_range<2>(gws, lws), [=](sycl::nd_item<2> item)
+                            { 
       int local_id_x = item.get_local_id(1);
       int group_id_bs = item.get_group(0);
       int group_id_x = item.get_group(1);
@@ -84,7 +85,7 @@ float loss_bwd_kernel(
 
       float sum_value = tmp_grad * log_softmax[sum_offset];
 
-      #pragma unroll
+#pragma unroll
       for (int i = 0; i < W; ++i) {
         int in_offset = group_id_bs * W * H + i * H + linear_x_id;
         float tmp_sfm = sycl::exp(log_softmax[in_offset]) * sum_value;
@@ -95,9 +96,8 @@ float loss_bwd_kernel(
           res = -tmp_sfm;
         }
         grad_predict[in_offset] = res;
-      }
-    });
-  }).wait();
+      } }); })
+      .wait();
 
   auto end = std::chrono::high_resolution_clock::now();
   float time = std::chrono::duration<float, std::milli>(end - start).count(); // ms
@@ -105,21 +105,26 @@ float loss_bwd_kernel(
 }
 
 template <typename scalar_t, typename gscalar_t>
-void loss_bwd_cpu(scalar_t* predict, int64_t* target, scalar_t* weight, int64_t* mask,
-                  gscalar_t* grad_output, gscalar_t* grad_output_neg, gscalar_t* grad_predict)
+void loss_bwd_cpu(scalar_t *predict, int64_t *target, scalar_t *weight, int64_t *mask,
+                  gscalar_t *grad_output, gscalar_t *grad_output_neg, gscalar_t *grad_predict)
 {
-  for (int i = 0; i < bs; ++i) {
-    for (int k = 0; k < W; ++k) {
-      for (int j = 0; j < H; ++j) {
+  for (int i = 0; i < bs; ++i)
+  {
+    for (int k = 0; k < W; ++k)
+    {
+      for (int j = 0; j < H; ++j)
+      {
         int64_t offset = i * H + j;
         int64_t idx = target[offset];
         int64_t predict_offset = i * W * H + k * H + j;
 
-        if (idx == int64_t(k)) {
-          grad_predict[predict_offset] = (-grad_output[offset] * weight[offset]) + 
+        if (idx == int64_t(k))
+        {
+          grad_predict[predict_offset] = (-grad_output[offset] * weight[offset]) +
                                          (-grad_output_neg[offset] * weight[offset] * mask[offset]);
         }
-        else {
+        else
+        {
           grad_predict[predict_offset] = 0;
         }
       }
@@ -127,11 +132,14 @@ void loss_bwd_cpu(scalar_t* predict, int64_t* target, scalar_t* weight, int64_t*
   }
 
   vector<vector<float>> sum_value;
-  for (int i = 0; i < bs; ++i) {
+  for (int i = 0; i < bs; ++i)
+  {
     vector<float> bs_sum_value;
-    for (int j = 0; j < H; ++j) {
+    for (int j = 0; j < H; ++j)
+    {
       float sum = 0.0;
-      for (int k = 0; k < W; ++k) {
+      for (int k = 0; k < W; ++k)
+      {
         int64_t offset = i * W * H + k * H + j;
         sum += grad_predict[offset] * predict[offset];
       }
@@ -140,9 +148,12 @@ void loss_bwd_cpu(scalar_t* predict, int64_t* target, scalar_t* weight, int64_t*
     sum_value.push_back(bs_sum_value);
   }
 
-  for (int i = 0; i < bs; ++i) {
-    for (int k = 0; k < W; ++k) {
-      for (int j = 0; j < H; ++j) {
+  for (int i = 0; i < bs; ++i)
+  {
+    for (int k = 0; k < W; ++k)
+    {
+      for (int j = 0; j < H; ++j)
+      {
         int64_t offset = i * W * H + k * H + j;
         grad_predict[offset] = grad_predict[offset] - std::exp(predict[offset]) * sum_value[i][j];
       }
@@ -151,13 +162,16 @@ void loss_bwd_cpu(scalar_t* predict, int64_t* target, scalar_t* weight, int64_t*
 }
 
 template <typename scalar_t>
-void verify(scalar_t* output, scalar_t* output_device, size_t sz) {
+void verify(scalar_t *output, scalar_t *output_device, size_t sz)
+{
   int count = 0;
-  for (size_t i = 0; i < sz; ++i) {
+  for (size_t i = 0; i < sz; ++i)
+  {
     int64_t offset = i;
-    if (std::abs(output[offset] - output_device[offset]) > tolerance) {
+    if (std::abs(output[offset] - output_device[offset]) > tolerance)
+    {
       count++;
-      if (count < 10) 
+      if (count < 10)
         std::cout << "Error, output not equal, i="
                   << i << ", cpu_result = " << output[offset] << ", device_result = "
                   << output_device[offset] << ", gap = "
@@ -169,18 +183,19 @@ void verify(scalar_t* output, scalar_t* output_device, size_t sz) {
 
 // compute cross entropy in the backward phase
 template <typename scalar_t, typename gscalar_t>
-void LossNLL_BWD(sycl::queue& q, int iterations) {
+void LossNLL_BWD(sycl::queue &q, int iterations)
+{
 
   vector<double> durations(3, 0.0); // timing
 
-  gscalar_t* grad_predict = sycl::malloc_host<gscalar_t>(PredictShape, q);
-  scalar_t* log_softmax = sycl::malloc_host<scalar_t>(PredictShape, q);
-  gscalar_t* grad_output = sycl::malloc_host<gscalar_t>(OutputShape, q);
-  gscalar_t* grad_output_neg = sycl::malloc_host<gscalar_t>(OutputShape, q);
-  int64_t* target = sycl::malloc_host<int64_t>(TargetShape, q);
-  int64_t* mask = sycl::malloc_host<int64_t>(TargetShape, q);
-  scalar_t* weight = sycl::malloc_host<scalar_t>(OutputShape, q);
-  gscalar_t* grad_predict_device_host = sycl::malloc_host<gscalar_t>(PredictShape, q);
+  gscalar_t *grad_predict = sycl::malloc_host<gscalar_t>(PredictShape, q);
+  scalar_t *log_softmax = sycl::malloc_host<scalar_t>(PredictShape, q);
+  gscalar_t *grad_output = sycl::malloc_host<gscalar_t>(OutputShape, q);
+  gscalar_t *grad_output_neg = sycl::malloc_host<gscalar_t>(OutputShape, q);
+  int64_t *target = sycl::malloc_host<int64_t>(TargetShape, q);
+  int64_t *mask = sycl::malloc_host<int64_t>(TargetShape, q);
+  scalar_t *weight = sycl::malloc_host<scalar_t>(OutputShape, q);
+  gscalar_t *grad_predict_device_host = sycl::malloc_host<gscalar_t>(PredictShape, q);
 
   for (int i = 0; i < PredictShape; ++i)
     log_softmax[i] = static_cast<scalar_t>(random_float());
@@ -198,13 +213,13 @@ void LossNLL_BWD(sycl::queue& q, int iterations) {
   // malloc device memory
   auto start = std::chrono::high_resolution_clock::now();
 
-  gscalar_t* grad_predict_device = sycl::malloc_device<gscalar_t>(PredictShape, q);
-  scalar_t* log_softmax_device = sycl::malloc_device<scalar_t>(PredictShape, q);
-  gscalar_t* grad_output_device = sycl::malloc_device<gscalar_t>(OutputShape, q);
-  gscalar_t* grad_output_neg_device = sycl::malloc_device<gscalar_t>(OutputShape, q);
-  int64_t* target_device = sycl::malloc_device<int64_t>(TargetShape, q);
-  int64_t* mask_device = sycl::malloc_device<int64_t>(TargetShape, q);
-  scalar_t* weight_device = sycl::malloc_device<scalar_t>(OutputShape, q);
+  gscalar_t *grad_predict_device = sycl::malloc_device<gscalar_t>(PredictShape, q);
+  scalar_t *log_softmax_device = sycl::malloc_device<scalar_t>(PredictShape, q);
+  gscalar_t *grad_output_device = sycl::malloc_device<gscalar_t>(OutputShape, q);
+  gscalar_t *grad_output_neg_device = sycl::malloc_device<gscalar_t>(OutputShape, q);
+  int64_t *target_device = sycl::malloc_device<int64_t>(TargetShape, q);
+  int64_t *mask_device = sycl::malloc_device<int64_t>(TargetShape, q);
+  scalar_t *weight_device = sycl::malloc_device<scalar_t>(OutputShape, q);
 
   q.memcpy(log_softmax_device, log_softmax, PredictShape * sizeof(scalar_t));
   q.memcpy(grad_output_device, grad_output, OutputShape * sizeof(gscalar_t));
@@ -219,13 +234,14 @@ void LossNLL_BWD(sycl::queue& q, int iterations) {
   durations[0] += time;
 
   int warmup = 10;
-  for (int k = 0; k < warmup + iterations; ++k) {
-
+  for (int k = 0; k < warmup + iterations; ++k)
+  {
     float duration_gpu = loss_bwd_kernel<scalar_t, gscalar_t>(
-      q, log_softmax_device, grad_output_device, grad_output_neg_device,
-      target_device, weight_device, mask_device, grad_predict_device);
+        q, log_softmax_device, grad_output_device, grad_output_neg_device,
+        target_device, weight_device, mask_device, grad_predict_device);
 
-    if (k >= warmup) {
+    if (k >= warmup)
+    {
       durations[1] += duration_gpu;
     }
   }
@@ -253,8 +269,7 @@ void LossNLL_BWD(sycl::queue& q, int iterations) {
   std::cout << "CPU serial time (ms) : "
             << (durations[2]) << std::endl;
 
-  double allBytes = static_cast<double>(sizeof(scalar_t)) * static_cast<double>(PredictShape * 2.0 + OutputShape * 3.0)
-                  + static_cast<double>(sizeof(int64_t)) * static_cast<double>(TargetShape * 2.0);
+  double allBytes = static_cast<double>(sizeof(scalar_t)) * static_cast<double>(PredictShape * 2.0 + OutputShape * 3.0) + static_cast<double>(sizeof(int64_t)) * static_cast<double>(TargetShape * 2.0);
 
   printf("BandWidth = %lf (GB / s)\n", allBytes / (durations[1] / iterations / 1000) / 1e9);
 
@@ -276,9 +291,11 @@ void LossNLL_BWD(sycl::queue& q, int iterations) {
   sycl::free(grad_output_neg, q);
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv)
+{
 
-  if (argc != 2) {
+  if (argc != 2)
+  {
     printf("Usage: %s <repeat>\n", argv[0]);
     return 1;
   }

@@ -29,8 +29,8 @@ template <typename value_idx, typename value_t>
 class search;
 
 template <typename value_idx, typename value_t>
-void sigmas_kernel(const value_t* __restrict__ distances,
-                         value_t* __restrict__ P,
+void sigmas_kernel(const value_t *__restrict__ distances,
+                   value_t *__restrict__ P,
                    const float perplexity,
                    const float desired_entropy,
                    const int epochs,
@@ -41,44 +41,52 @@ void sigmas_kernel(const value_t* __restrict__ distances,
 {
   // For every item in row
   const int i = item.get_global_id(0);
-  if (i >= n) return;
+  if (i >= n)
+    return;
 
   value_t beta_min = -INFINITY, beta_max = INFINITY;
   value_t beta = 1;
   const int ik = i * k;
   int step;
 
-  for (step = 0; step < epochs; step++) {
+  for (step = 0; step < epochs; step++)
+  {
     value_t sum_Pi = FLT_EPSILON;
 
     // Exponentiate to get Gaussian
-    for (int j = 0; j < k; j++) {
+    for (int j = 0; j < k; j++)
+    {
       P[ik + j] = sycl::native::exp(-distances[ik + j] * beta);
       sum_Pi += P[ik + j];
     }
 
     // Normalize
     value_t sum_dist_Pi = 0;
-    const value_t div    = sycl::native::divide(1.0f, sum_Pi);
-    for (int j = 0; j < k; j++) {
+    const value_t div = sycl::native::divide(1.0f, sum_Pi);
+    for (int j = 0; j < k; j++)
+    {
       P[ik + j] *= div;
       sum_dist_Pi += distances[ik + j] * P[ik + j];
     }
 
-    const value_t entropy      = sycl::native::log(sum_Pi) + beta * sum_dist_Pi;
+    const value_t entropy = sycl::native::log(sum_Pi) + beta * sum_dist_Pi;
     const value_t entropy_diff = entropy - desired_entropy;
-    if (sycl::fabs(entropy_diff) <= tol) {
+    if (sycl::fabs(entropy_diff) <= tol)
+    {
       break;
     }
 
     // Bisection search
-    if (entropy_diff > 0) {
+    if (entropy_diff > 0)
+    {
       beta_min = beta;
       if (sycl::isinf(beta_max))
         beta *= 2.0f;
       else
         beta = (beta + beta_max) * 0.5f;
-    } else {
+    }
+    else
+    {
       beta_max = beta;
       if (sycl::isinf(beta_min))
         beta *= 0.5f;
@@ -86,6 +94,24 @@ void sigmas_kernel(const value_t* __restrict__ distances,
         beta = (beta + beta_min) * 0.5f;
     }
   }
+}
+
+template <typename value_idx, typename value_t>
+void do_kernel_search(sycl::queue &q, sycl::nd_range<1> nd,
+                      const value_t *__restrict__ distances,
+                      value_t *__restrict__ P,
+                      const float perplexity,
+                      const float desired_entropy,
+                      const int epochs,
+                      const float tol,
+                      const value_idx n,
+                      const int dim)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class search<value_idx, value_t>>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { sigmas_kernel(distances, P, perplexity, desired_entropy, epochs,
+                                 tol, n, dim, item); }); });
 }
 
 // Find the best Gaussian bandwidth for each row in the dataset
@@ -101,26 +127,30 @@ void perplexity_search(sycl::queue &q,
                        double &time)
 {
   const float desired_entropy = logf(perplexity);
-  sycl::range<1> gws ((n+255)/256*256);
-  sycl::range<1> lws  (256);
+  sycl::range<1> gws((n + 255) / 256 * 256);
+  sycl::range<1> lws(256);
+
+  // warmup
+  do_kernel_search<value_idx, value_t>(q, sycl::nd_range<1>(gws, lws),
+                                       distances, P, perplexity, desired_entropy, epochs,
+                                       tol, n, dim);
+  q.wait();
 
   auto start = std::chrono::steady_clock::now();
 
-  q.submit([&] (sycl::handler &cgh) {
-    cgh.parallel_for<class search<value_idx, value_t>>(
-      sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        sigmas_kernel(distances, P, perplexity, desired_entropy, epochs,
-                      tol, n, dim, item);
-    });
-  });
+  do_kernel_search<value_idx, value_t>(q, sycl::nd_range<1>(gws, lws),
+                                       distances, P, perplexity, desired_entropy, epochs,
+                                       tol, n, dim);
 
   q.wait();
   auto end = std::chrono::steady_clock::now();
   time += std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 4) {
+int main(int argc, char *argv[])
+{
+  if (argc != 4)
+  {
     printf("Usage: %s <number of points> <perplexity> <repeat>\n", argv[0]);
     return 1;
   }
@@ -128,15 +158,16 @@ int main(int argc, char* argv[]) {
   const int p = atoi(argv[2]); // perplexity
   const int repeat = atoi(argv[3]);
 
-  const int n_nbrs = 4 * p;    // neighbors
-  const int max_iter = 100;    // maximum number of iterations
-  const float tol = 1e-8f;     // tolerance
+  const int n_nbrs = 4 * p; // neighbors
+  const int max_iter = 100; // maximum number of iterations
+  const float tol = 1e-8f;  // tolerance
 
   srand(123);
   std::vector<float> data(n * n_nbrs);
   std::vector<float> h_data(n * n_nbrs);
   std::vector<float> distance(n * n_nbrs);
-  for (int i = 0; i < n * n_nbrs; i++) {
+  for (int i = 0; i < n * n_nbrs; i++)
+  {
     distance[i] = rand() / (float)RAND_MAX;
   }
 
@@ -146,10 +177,10 @@ int main(int argc, char* argv[]) {
   sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
 #endif
 
-  float *d_data = sycl::malloc_device<float>(n*n_nbrs, q);
+  float *d_data = sycl::malloc_device<float>(n * n_nbrs, q);
 
-  float *d_distance = sycl::malloc_device<float>(n*n_nbrs, q);
-  q.memcpy(d_distance, distance.data(), sizeof(float)*n*n_nbrs).wait();
+  float *d_distance = sycl::malloc_device<float>(n * n_nbrs, q);
+  q.memcpy(d_distance, distance.data(), sizeof(float) * n * n_nbrs).wait();
 
   double time = 0.0;
 
@@ -159,14 +190,16 @@ int main(int argc, char* argv[]) {
   printf("Average kernel execution time: %f (s)\n", (time * 1e-9f) / repeat);
   fflush(stdout);
 
-  q.memcpy(data.data(), d_data, sizeof(float)*n*n_nbrs).wait();
+  q.memcpy(data.data(), d_data, sizeof(float) * n * n_nbrs).wait();
 
   // verify
   reference(distance.data(), h_data.data(), p, max_iter, tol, n, n_nbrs);
 
   bool ok = true;
-  for (int i = 0; i < n*n_nbrs; i++) {
-    if (fabsf(data[i] - h_data[i]) > 1e-3f) {
+  for (int i = 0; i < n * n_nbrs; i++)
+  {
+    if (fabsf(data[i] - h_data[i]) > 1e-3f)
+    {
       printf("%d %f %f\n", i, data[i], h_data[i]);
       ok = false;
       break;
@@ -178,4 +211,3 @@ int main(int argc, char* argv[]) {
   sycl::free(d_data, q);
   return 0;
 }
-

@@ -13,15 +13,37 @@ using namespace std;
  */
 
 // Matrix size constants.
-constexpr int m_size = 512 * 8;  // Must be a multiple of 8.
+constexpr int m_size = 512 * 8; // Must be a multiple of 8.
 constexpr int M = m_size / 8;
 constexpr int N = m_size / 4;
 constexpr int K = m_size / 2;
 
 #include "verify.cpp"
 
-int main(int argc, char* argv[]) {
-  if (argc != 2) {
+void do_kernel_minkowski(sycl::queue &q, sycl::nd_range<2> nd,
+                         const float *a, const float *b, float *c,
+                         const float p, const float one_over_p)
+{
+  q.submit([&](sycl::handler &h)
+           { h.parallel_for<class minkowski>(
+                 nd, [=](sycl::nd_item<2> index)
+                 {
+          int row = index.get_global_id(0);
+          int col = index.get_global_id(1);
+          if( col < K && row < M) {
+            float sum = 0;
+#pragma unroll(4)
+            for (int i = 0; i < N; i++) {
+              sum += sycl::powr(sycl::fabs(a[row * N + i] - b[i * K + col]), p);
+            }
+            c[row * K + col] = sycl::powr(sum, one_over_p);
+          } }); });
+}
+
+int main(int argc, char *argv[])
+{
+  if (argc != 2)
+  {
     printf("Usage: %s <repeat>\n", argv[0]);
     return 1;
   }
@@ -30,12 +52,12 @@ int main(int argc, char* argv[]) {
   int i, j;
 
   // 2D arrays on host side.
-  float(*a_host)[N] = new float[M][N];
-  float(*b_host)[K] = new float[N][K];
+  float (*a_host)[N] = new float[M][N];
+  float (*b_host)[K] = new float[N][K];
   // host-side cpu result
-  float(*c_host)[K] = new float[M][K];
+  float (*c_host)[K] = new float[M][K];
   // host-side gpu result
-  float(*c_back)[K] = new float[M][K];
+  float (*c_back)[K] = new float[M][K];
 
   for (i = 0; i < M; i++)
     for (j = 0; j < N; j++)
@@ -46,7 +68,8 @@ int main(int argc, char* argv[]) {
     for (j = 0; j < K; j++)
       b_host[i][j] = rand() % 256;
 
-  for (j = 0; j < K; j++) {
+  for (j = 0; j < K; j++)
+  {
     float sum = 0;
     for (i = 0; i < N; i++)
       sum += b_host[i][j];
@@ -63,45 +86,37 @@ int main(int argc, char* argv[]) {
 #endif
 
   // Create buffers for matrices, buffer c is bound with host memory c_back
-  float *a = sycl::malloc_device<float>(M*N, q);
-  q.memcpy(a, a_host, sizeof(float)*M*N);
+  float *a = sycl::malloc_device<float>(M * N, q);
+  q.memcpy(a, a_host, sizeof(float) * M * N);
 
-  float *b = sycl::malloc_device<float>(N*K, q);
-  q.memcpy(b, b_host, sizeof(float)*N*K);
+  float *b = sycl::malloc_device<float>(N * K, q);
+  q.memcpy(b, b_host, sizeof(float) * N * K);
 
-  float *c = sycl::malloc_device<float>(M*K, q);
+  float *c = sycl::malloc_device<float>(M * K, q);
 
   cout << "Problem size: c(" << M << "," << K << ") = a(" << M << "," << N
        << ") * b(" << N << "," << K << ")\n";
 
   auto grid_rows = (M + BLOCK_SIZE - 1) / BLOCK_SIZE * BLOCK_SIZE;
   auto grid_cols = (K + BLOCK_SIZE - 1) / BLOCK_SIZE * BLOCK_SIZE;
-  sycl::range<2> gws (grid_rows, grid_cols);
-  sycl::range<2> lws (BLOCK_SIZE, BLOCK_SIZE);
+  sycl::range<2> gws(grid_rows, grid_cols);
+  sycl::range<2> lws(BLOCK_SIZE, BLOCK_SIZE);
 
-  for (int k = 1; k <= 4; k++) {
+  for (int k = 1; k <= 4; k++)
+  {
     printf("Minkowski distance with p = %d\n", k);
     const float p = (float)k;
     const float one_over_p = 1.f / p;
 
+    // warmup
+    do_kernel_minkowski(q, sycl::nd_range<2>(gws, lws), a, b, c, p, one_over_p);
+    q.wait();
+
     auto start = std::chrono::steady_clock::now();
 
-    for (int i = 0; i < repeat; i++) {
-      q.submit([&](sycl::handler &h) {
-        h.parallel_for<class minkowski>(
-          sycl::nd_range<2>(gws, lws), [=](sycl::nd_item<2> index) {
-          int row = index.get_global_id(0);
-          int col = index.get_global_id(1);
-          if( col < K && row < M) {
-            float sum = 0;
-            #pragma unroll (4)
-            for (int i = 0; i < N; i++) {
-              sum += sycl::powr(sycl::fabs(a[row * N + i] - b[i * K + col]), p);
-            }
-            c[row * K + col] = sycl::powr(sum, one_over_p);
-          }
-        });
-      });
+    for (int i = 0; i < repeat; i++)
+    {
+      do_kernel_minkowski(q, sycl::nd_range<2>(gws, lws), a, b, c, p, one_over_p);
     }
 
     q.wait();
@@ -110,11 +125,11 @@ int main(int argc, char* argv[]) {
     printf("Average kernel execution time: %f (s)\n", (time * 1e-9f) / repeat);
     fflush(stdout);
 
-    q.memcpy(c_back, c, sizeof(float)*M*K).wait();
+    q.memcpy(c_back, c, sizeof(float) * M * K).wait();
 
-    #ifdef VERIFY
+#ifdef VERIFY
     VerifyResult(a_host, b_host, c_host, c_back, p, one_over_p);
-    #endif
+#endif
   }
 
   sycl::free(a, q);

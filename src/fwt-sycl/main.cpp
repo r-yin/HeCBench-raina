@@ -30,8 +30,8 @@
 #include <sycl/sycl.hpp>
 
 // Reference CPU FWT
-extern"C" void fwtCPU(float *h_Output, float *h_Input, int log2N);
-extern"C" void slowWTcpu(float *h_Output, float *h_Input, int log2N);
+extern "C" void fwtCPU(float *h_Output, float *h_Input, int log2N);
+extern "C" void slowWTcpu(float *h_Output, float *h_Input, int log2N);
 extern "C" void dyadicConvolutionCPU(
     float *h_Result,
     float *h_Data,
@@ -53,7 +53,8 @@ const int KERNEL_SIZE = kernelN * sizeof(float);
 
 int main(int argc, char *argv[])
 {
-  if (argc != 2) {
+  if (argc != 2)
+  {
     printf("Usage: %s <repeat>\n", argv[0]);
     return 1;
   }
@@ -66,8 +67,8 @@ int main(int argc, char *argv[])
   printf("Data length: %i; kernel length: %i\n", dataN, kernelN);
 
   printf("Initializing data...\n");
-  float *h_Kernel    = (float *)malloc(KERNEL_SIZE);
-  float *h_Data      = (float *)malloc(DATA_SIZE);
+  float *h_Kernel = (float *)malloc(KERNEL_SIZE);
+  float *h_Data = (float *)malloc(DATA_SIZE);
   float *h_ResultCPU = (float *)malloc(DATA_SIZE);
   float *h_ResultGPU = (float *)malloc(DATA_SIZE);
 
@@ -97,6 +98,23 @@ int main(int argc, char *argv[])
 
   for (i = 0; i < repeat; i++)
   {
+    // warmup
+    if (i == 0)
+    {
+      q.memset(d_Kernel, 0, DATA_SIZE);
+      q.memcpy(d_Kernel, h_Kernel, KERNEL_SIZE);
+      q.memcpy(d_Data, h_Data, DATA_SIZE);
+
+      q.wait();
+
+      fwtBatchGPU(q, d_Data, 1, log2Data);
+      fwtBatchGPU(q, d_Kernel, 1, log2Data);
+      modulateGPU(q, d_Data, d_Kernel, dataN);
+      fwtBatchGPU(q, d_Data, 1, log2Data);
+
+      q.wait();
+    }
+
     q.memset(d_Kernel, 0, DATA_SIZE);
     q.memcpy(d_Kernel, h_Kernel, KERNEL_SIZE);
     q.memcpy(d_Data, h_Data, DATA_SIZE);
@@ -128,14 +146,14 @@ int main(int argc, char *argv[])
 
   printf("Comparing the results...\n");
   sum_delta2 = 0;
-  sum_ref2   = 0;
+  sum_ref2 = 0;
 
   for (i = 0; i < dataN; i++)
   {
-    delta       = h_ResultCPU[i] - h_ResultGPU[i];
-    ref         = h_ResultCPU[i];
+    delta = h_ResultCPU[i] - h_ResultGPU[i];
+    ref = h_ResultCPU[i];
     sum_delta2 += delta * delta;
-    sum_ref2   += ref * ref;
+    sum_ref2 += ref * ref;
   }
 
   L2norm = sqrt(sum_delta2 / sum_ref2);

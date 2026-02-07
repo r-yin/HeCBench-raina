@@ -6,10 +6,10 @@
 
 #define GPU_THREADS 256
 
-#define KERNEL_LOOP(index, range) \
-  for (int index = item.get_global_id(0);  \
-           index < (range); \
-           index += item.get_local_range(0) * item.get_group_range(0))
+#define KERNEL_LOOP(index, range)         \
+  for (int index = item.get_global_id(0); \
+       index < (range);                   \
+       index += item.get_local_range(0) * item.get_group_range(0))
 
 template <typename T>
 void sequenceMaskKernel(
@@ -17,21 +17,26 @@ void sequenceMaskKernel(
     int N,
     int M,
     int B,
-    const T* in,
-    const int* seq_lengths,
+    const T *in,
+    const int *seq_lengths,
     T fill_val,
-    T* out)
+    T *out)
 {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
       int ind = N * M * i + M * j + k;
       out[ind] = (k >= seq_lengths[j] ? fill_val : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
       out[index] = (j >= seq_lengths[i] ? fill_val : in[index]);
@@ -40,18 +45,37 @@ void sequenceMaskKernel(
 }
 
 template <typename T>
+void do_kernel_sequence(sycl::queue &q, sycl::nd_range<1> nd,
+                        int N,
+                        int M,
+                        int batch_dim,
+                        const T *d_in,
+                        const int *d_seq_len,
+                        T fill_val,
+                        T *d_out)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class sequence>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { sequenceMaskKernel(item, N, M, batch_dim, d_in, d_seq_len, fill_val, d_out); }); });
+}
+
+template <typename T>
 void windowMaskKernel(
     sycl::nd_item<1> &item,
     int N,
     int M,
     int B,
-    const T* in,
-    const int* window_centers,
+    const T *in,
+    const int *window_centers,
     const int radius,
     T fill_val,
-    T* out) {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+    T *out)
+{
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
@@ -62,8 +86,11 @@ void windowMaskKernel(
                ? fill_val
                : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
 
@@ -76,11 +103,31 @@ void windowMaskKernel(
 }
 
 template <typename T>
-void upperMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
-                     const T* in, T fill_val, T* out)
+void do_kernel_window(sycl::queue &q, sycl::nd_range<1> nd,
+                      int N,
+                      int M,
+                      int batch_dim,
+                      const T *d_in,
+                      const int *d_window,
+                      const int radius,
+                      T fill_val,
+                      T *d_out)
 {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class window>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { windowMaskKernel(item, N, M, batch_dim, d_in, d_window,
+                                    radius, fill_val, d_out); }); });
+}
+
+template <typename T>
+void upperMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
+                     const T *in, T fill_val, T *out)
+{
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
@@ -88,8 +135,11 @@ void upperMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
       int ind = N * M * i + M * j + k;
       out[ind] = (k > j ? fill_val : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
 
@@ -99,11 +149,24 @@ void upperMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
 }
 
 template <typename T>
-void lowerMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
-                     const T* in, T fill_val, T* out)
+void do_kernel_upper(sycl::queue &q, sycl::nd_range<1> nd,
+                     int N, int M, int batch_dim,
+                     const T *d_in, T fill_val, T *d_out)
 {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class upper>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { upperMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out); }); });
+}
+
+template <typename T>
+void lowerMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
+                     const T *in, T fill_val, T *out)
+{
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
@@ -111,8 +174,11 @@ void lowerMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
       int ind = N * M * i + M * j + k;
       out[ind] = (k < j ? fill_val : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
 
@@ -122,11 +188,24 @@ void lowerMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
 }
 
 template <typename T>
-void upperDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
-                         const T* in, T fill_val, T* out)
+void do_kernel_lower(sycl::queue &q, sycl::nd_range<1> nd,
+                     int N, int M, int batch_dim,
+                     const T *d_in, T fill_val, T *d_out)
 {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class lower>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { lowerMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out); }); });
+}
+
+template <typename T>
+void upperDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
+                         const T *in, T fill_val, T *out)
+{
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
@@ -134,8 +213,11 @@ void upperDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
       int ind = N * M * i + M * j + k;
       out[ind] = (k >= j ? fill_val : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
 
@@ -145,11 +227,24 @@ void upperDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
 }
 
 template <typename T>
-void lowerDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
-                         const T* in, T fill_val, T* out)
+void do_kernel_upperDiag(sycl::queue &q, sycl::nd_range<1> nd,
+                         int N, int M, int batch_dim,
+                         const T *d_in, T fill_val, T *d_out)
 {
-  if (B >= 0) {
-    KERNEL_LOOP(index, B * N * M) {
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class upperDiag>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { upperDiagMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out); }); });
+}
+
+template <typename T>
+void lowerDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
+                         const T *in, T fill_val, T *out)
+{
+  if (B >= 0)
+  {
+    KERNEL_LOOP(index, B * N * M)
+    {
       int k = index % M;
       int j = (index - k) / M % N;
       int i = (index - M * j - k) / (N * M);
@@ -157,8 +252,11 @@ void lowerDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
       int ind = N * M * i + M * j + k;
       out[ind] = (k <= j ? fill_val : in[ind]);
     }
-  } else {
-    KERNEL_LOOP(index, N * M) {
+  }
+  else
+  {
+    KERNEL_LOOP(index, N * M)
+    {
       int i = index / M;
       int j = index % M;
 
@@ -167,24 +265,39 @@ void lowerDiagMaskKernel(sycl::nd_item<1> &item, int N, int M, int B,
   }
 }
 
-template<typename T>
-void print_mask_ratio (sycl::queue &q, T *h_out, T *d_out, T fill_val, int data_size) {
-  T* out = (T*) malloc (data_size * sizeof(T));
+template <typename T>
+void do_kernel_lowerDiag(sycl::queue &q, sycl::nd_range<1> nd,
+                         int N, int M, int batch_dim,
+                         const T *d_in, T fill_val, T *d_out)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class lowerDiag>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { lowerDiagMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out); }); });
+}
+
+template <typename T>
+void print_mask_ratio(sycl::queue &q, T *h_out, T *d_out, T fill_val, int data_size)
+{
+  T *out = (T *)malloc(data_size * sizeof(T));
   q.memcpy(out, d_out, data_size * sizeof(T)).wait();
   int error = memcmp(h_out, out, data_size * sizeof(T));
   int cnt_fill = 0;
-  for (int i = 0; i < data_size; i++) {
-    if (h_out[i] == fill_val) cnt_fill++;
+  for (int i = 0; i < data_size; i++)
+  {
+    if (h_out[i] == fill_val)
+      cnt_fill++;
   }
   printf("%s, Mask ratio: %f\n", (error ? "FAIL" : "PASS"),
-                                 (float) cnt_fill / data_size);
+         (float)cnt_fill / data_size);
 }
 
-template<typename T>
-void eval_mask (const int M, const int N, const int B, const int repeat) {
+template <typename T>
+void eval_mask(const int M, const int N, const int B, const int repeat)
+{
 
   const T fill_val = -1;
-  const int radius = M / 4;  // closely related to mask ratio
+  const int radius = M / 4; // closely related to mask ratio
 
   int batch_dim = (B <= 0) ? 1 : B;
 
@@ -199,19 +312,22 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
   int seq_len = N;
   size_t seq_len_in_bytes = seq_len * sizeof(int);
 
-  T *h_in = (T*) malloc (data_size_in_bytes);
-  T *h_out = (T*) malloc (data_size_in_bytes);
-  int *h_seq_len = (int*) malloc (seq_len_in_bytes);
-  int *h_window = (int*) malloc (window_size_in_bytes);
+  T *h_in = (T *)malloc(data_size_in_bytes);
+  T *h_out = (T *)malloc(data_size_in_bytes);
+  int *h_seq_len = (int *)malloc(seq_len_in_bytes);
+  int *h_window = (int *)malloc(window_size_in_bytes);
 
   srand(123);
-  for (int i = 0; i < seq_len; i++) {
+  for (int i = 0; i < seq_len; i++)
+  {
     h_seq_len[i] = rand() % (M / 2); // closely related to mask ratio
   }
-  for (int i = 0; i < window_size; i++) {
+  for (int i = 0; i < window_size; i++)
+  {
     h_window[i] = rand() % M;
   }
-  for (int i = 0; i < data_size; i++) {
+  for (int i = 0; i < data_size; i++)
+  {
     h_in[i] = rand() % (M * N);
   }
 
@@ -233,21 +349,22 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
   q.memcpy(d_window, h_window, window_size_in_bytes);
 
   int nblocks = (B <= 0) ? (N * M / GPU_THREADS) : (N * M);
-  sycl::range<1> gws (nblocks * GPU_THREADS);
-  sycl::range<1> lws (GPU_THREADS);
+  sycl::range<1> gws(nblocks * GPU_THREADS);
+  sycl::range<1> lws(GPU_THREADS);
 
   sequenceMaskKernel_cpu(N, M, batch_dim, h_in, h_seq_len, fill_val, h_out);
 
   q.wait();
+
+  // warmup
+  do_kernel_sequence(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, d_seq_len, fill_val, d_out);
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class sequence>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        sequenceMaskKernel(item, N, M, batch_dim, d_in, d_seq_len, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_sequence(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, d_seq_len, fill_val, d_out);
   }
 
   q.wait();
@@ -260,16 +377,17 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
 
   windowMaskKernel_cpu(N, M, batch_dim, h_in, h_window, radius, fill_val, h_out);
 
+  // warmup
+  do_kernel_window(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, d_window,
+                   radius, fill_val, d_out);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class window>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        windowMaskKernel(item, N, M, batch_dim, d_in, d_window,
-                         radius, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_window(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, d_window,
+                     radius, fill_val, d_out);
   }
 
   q.wait();
@@ -282,15 +400,15 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
 
   upperMaskKernel_cpu(N, M, batch_dim, h_in, fill_val, h_out);
 
+  // warmup
+  do_kernel_upper(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class upper>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        upperMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_upper(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
   }
 
   q.wait();
@@ -303,15 +421,15 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
 
   lowerMaskKernel_cpu(N, M, batch_dim, h_in, fill_val, h_out);
 
+  // warmup
+  do_kernel_lower(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class lower>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        lowerMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_lower(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
   }
 
   q.wait();
@@ -324,15 +442,15 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
 
   upperDiagMaskKernel_cpu(N, M, batch_dim, h_in, fill_val, h_out);
 
+  // warmup
+  do_kernel_upperDiag(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class upperDiag>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        upperDiagMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_upperDiag(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
   }
 
   q.wait();
@@ -345,15 +463,15 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
 
   lowerDiagMaskKernel_cpu(N, M, batch_dim, h_in, fill_val, h_out);
 
+  // warmup
+  do_kernel_lowerDiag(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class lowerDiag>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        lowerDiagMaskKernel(item, N, M, batch_dim, d_in, fill_val, d_out);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_lowerDiag(q, sycl::nd_range<1>(gws, lws), N, M, batch_dim, d_in, fill_val, d_out);
   }
 
   q.wait();
@@ -375,9 +493,10 @@ void eval_mask (const int M, const int N, const int B, const int repeat) {
   free(h_seq_len);
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-  if (argc != 5) {
+  if (argc != 5)
+  {
     printf("Usage: %s <sequence length> <sequence length> <batch size> <repeat>\n", argv[0]);
     return 1;
   }

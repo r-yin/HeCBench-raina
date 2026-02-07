@@ -6,74 +6,15 @@
 
 #include "reference.h"
 
-int main(int argc, char* argv[]) {
-  if (argc != 5) {
-     printf("./%s <image dimension> <threshold> <max box size> <iterations>\n", argv[0]);
-     exit(1);
-  }
-
-  // only a square image is supported
-  const int Lx = atoi(argv[1]);
-  const int Ly = Lx;
-  const int size = Lx * Ly;
-
-  const int Threshold = atoi(argv[2]);
-  const int MaxRad = atoi(argv[3]);
-  const int repeat = atoi(argv[4]);
-
-  const size_t size_bytes = size * sizeof(float);
-  const size_t box_bytes = size * sizeof(int);
- 
-  // input image
-  float *img = (float*) malloc (size_bytes);
-
-  // host and device results
-  float *norm = (float*) malloc (size_bytes);
-  float *h_norm = (float*) malloc (size_bytes);
-
-  int *box = (int*) malloc (box_bytes);
-  int *h_box = (int*) malloc (box_bytes);
-
-  float *out = (float*) malloc (size_bytes);
-  float *h_out = (float*) malloc (size_bytes);
-
-  srand(123);
-  for (int i = 0; i < size; i++) {
-    img[i] = rand() % 256;
-    norm[i] = box[i] = out[i] = 0;
-  }
-
-#ifdef USE_GPU
-  sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
-#else
-  sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
-#endif
-
-  float *d_img = sycl::malloc_device<float>(size, q);
-  float *d_norm = sycl::malloc_device<float>(size, q);
-    int *d_box = sycl::malloc_device<int>(size, q);
-  float *d_out = sycl::malloc_device<float>(size, q);
-
-  sycl::range<2> gws ((Ly+15)/16*16, (Lx+15)/16*16);
-  sycl::range<2> lws (16, 16);
-
-  double time = 0;
-
-  for (int i = 0; i < repeat; i++) {
-    // restore input image
-    q.memcpy(d_img, img, size_bytes);
-
-    // reset norm
-    q.memcpy(d_norm, norm, size_bytes);
-
-    q.wait();
-    auto start = std::chrono::steady_clock::now();
-
-    // launch three kernels
-    q.submit([&] (sycl::handler &cgh) {
+void do_kernel_smoothing(sycl::queue &q, sycl::nd_range<2> nd,
+                         float *d_img, float *d_norm, int *d_box,
+                         int Lx, int Ly, int Threshold, int MaxRad)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
       sycl::local_accessor<float, 1> s_Img(sycl::range<1>(1024), cgh);
       cgh.parallel_for<class smoothing>(
-        sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
+        nd, [=] (sycl::nd_item<2> item) {
         int tid = item.get_local_id(1);
         int tjd = item.get_local_id(0);
         int i = item.get_global_id(1);
@@ -133,25 +74,33 @@ int main(int argc, char* argv[]) {
                 ao.fetch_add(sycl::native::divide(1.f, (float)ksum));
               }
         }
-      });
-    });
+      }); });
+}
 
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class normalize>(
-        sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
+void do_kernel_normalize(sycl::queue &q, sycl::nd_range<2> nd,
+                         float *d_img, float *d_norm, int Lx, int Ly)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class normalize>(
+                 nd, [=](sycl::nd_item<2> item)
+                 {
         int i = item.get_global_id(1);
         int j = item.get_global_id(0); 
         if ( i < Lx && j < Ly ) {
           int gtid = j * Lx + i;  
           const float norm = d_norm[gtid];
           if (norm != 0) d_img[gtid] = sycl::native::divide(d_img[gtid], norm);
-        }
-      });
-    });
+        } }); });
+}
 
-    q.submit([&] (sycl::handler &cgh) {
+void do_kernel_out(sycl::queue &q, sycl::nd_range<2> nd,
+                   float *d_img, int *d_box, float *d_out,
+                   int Lx, int Ly)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
       sycl::local_accessor<float, 1> s_Img(1024, cgh);
-      cgh.parallel_for<class output>(sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
+      cgh.parallel_for<class output>(nd, [=] (sycl::nd_item<2> item) {
         int tid = item.get_local_id(1);
         int tjd = item.get_local_id(0);
         int i = item.get_global_id(1);
@@ -184,8 +133,91 @@ int main(int argc, char* argv[]) {
               }
           if ( ksum != 0 ) d_out[gtid] = sycl::native::divide(sum, (float)ksum);
         }
-      });
-    });
+      }); });
+}
+
+int main(int argc, char *argv[])
+{
+  if (argc != 5)
+  {
+    printf("./%s <image dimension> <threshold> <max box size> <iterations>\n", argv[0]);
+    exit(1);
+  }
+
+  // only a square image is supported
+  const int Lx = atoi(argv[1]);
+  const int Ly = Lx;
+  const int size = Lx * Ly;
+
+  const int Threshold = atoi(argv[2]);
+  const int MaxRad = atoi(argv[3]);
+  const int repeat = atoi(argv[4]);
+
+  const size_t size_bytes = size * sizeof(float);
+  const size_t box_bytes = size * sizeof(int);
+
+  // input image
+  float *img = (float *)malloc(size_bytes);
+
+  // host and device results
+  float *norm = (float *)malloc(size_bytes);
+  float *h_norm = (float *)malloc(size_bytes);
+
+  int *box = (int *)malloc(box_bytes);
+  int *h_box = (int *)malloc(box_bytes);
+
+  float *out = (float *)malloc(size_bytes);
+  float *h_out = (float *)malloc(size_bytes);
+
+  srand(123);
+  for (int i = 0; i < size; i++)
+  {
+    img[i] = rand() % 256;
+    norm[i] = box[i] = out[i] = 0;
+  }
+
+#ifdef USE_GPU
+  sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
+#else
+  sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
+#endif
+
+  float *d_img = sycl::malloc_device<float>(size, q);
+  float *d_norm = sycl::malloc_device<float>(size, q);
+  int *d_box = sycl::malloc_device<int>(size, q);
+  float *d_out = sycl::malloc_device<float>(size, q);
+
+  sycl::range<2> gws((Ly + 15) / 16 * 16, (Lx + 15) / 16 * 16);
+  sycl::range<2> lws(16, 16);
+
+  double time = 0;
+
+  for (int i = 0; i < repeat; i++)
+  {
+    // restore input image
+    q.memcpy(d_img, img, size_bytes);
+
+    // reset norm
+    q.memcpy(d_norm, norm, size_bytes);
+
+    q.wait();
+
+    // warmup
+    do_kernel_smoothing(q, sycl::nd_range<2>(gws, lws), d_img, d_norm, d_box, Lx, Ly, Threshold, MaxRad);
+    do_kernel_normalize(q, sycl::nd_range<2>(gws, lws), d_img, d_norm, Lx, Ly);
+    do_kernel_out(q, sycl::nd_range<2>(gws, lws), d_img, d_box, d_out, Lx, Ly);
+    q.wait();
+    // restore input image, reset norm
+    q.memcpy(d_img, img, size_bytes);
+    q.memcpy(d_norm, norm, size_bytes);
+    q.wait();
+
+    auto start = std::chrono::steady_clock::now();
+
+    // launch three kernels
+    do_kernel_smoothing(q, sycl::nd_range<2>(gws, lws), d_img, d_norm, d_box, Lx, Ly, Threshold, MaxRad);
+    do_kernel_normalize(q, sycl::nd_range<2>(gws, lws), d_img, d_norm, Lx, Ly);
+    do_kernel_out(q, sycl::nd_range<2>(gws, lws), d_img, d_box, d_out, Lx, Ly);
 
     q.wait();
     auto end = std::chrono::steady_clock::now();
@@ -193,7 +225,6 @@ int main(int argc, char* argv[]) {
   }
 
   printf("Average filtering time %lf (s)\n", (time * 1e-9) / repeat);
-  fflush(stdout);
 
   q.memcpy(out, d_out, size_bytes);
   q.memcpy(box, d_box, box_bytes);
@@ -202,7 +233,7 @@ int main(int argc, char* argv[]) {
   q.wait();
 
   // verify
-  reference (Lx, Ly, Threshold, MaxRad, img, h_box, h_norm, h_out);
+  reference(Lx, Ly, Threshold, MaxRad, img, h_box, h_norm, h_out);
   verify(size, MaxRad, norm, h_norm, out, h_out, box, h_box);
 
   sycl::free(d_img, q);

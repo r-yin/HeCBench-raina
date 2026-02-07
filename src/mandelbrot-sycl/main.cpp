@@ -8,7 +8,8 @@
 #include "util.hpp"
 #include "mandel.hpp"
 
-void Execute(sycl::queue &q) {
+void Execute(sycl::queue &q)
+{
   // Demonstrate the Mandelbrot calculation serial and parallel
   MandelParallel m_par(row_size, col_size, max_iterations);
   MandelSerial m_ser(row_size, col_size, max_iterations);
@@ -23,7 +24,9 @@ void Execute(sycl::queue &q) {
   common::MyTimer t_par;
 
   for (int i = 0; i < repetitions; ++i)
+  {
     kernel_time += m_par.Evaluate(q);
+  }
 
   common::Duration parallel_time = t_par.elapsed();
 
@@ -38,15 +41,17 @@ void Execute(sycl::queue &q) {
   // Report the results
   std::cout << std::setw(20) << "Serial time: " << serial_time.count() << " s\n";
   std::cout << std::setw(20) << "Average parallel time: "
-                             << (parallel_time / repetitions).count() * 1e3 << " ms\n";
+            << (parallel_time / repetitions).count() * 1e3 << " ms\n";
   std::cout << std::setw(20) << "Average kernel execution time: "
-                             << kernel_time / repetitions * 1e3 << " ms" << std::endl << std::flush;
+            << kernel_time / repetitions * 1e3 << " ms" << std::endl
+            << std::flush;
 
   // Validating
   m_par.Verify(m_ser);
 }
 
-void Usage(std::string program_name) {
+void Usage(std::string program_name)
+{
   // Utility function to display argument usage
   std::cout << " Incorrect parameters\n";
   std::cout << " Usage: ";
@@ -54,12 +59,15 @@ void Usage(std::string program_name) {
   exit(-1);
 }
 
-int main(int argc, char *argv[]) {
-  if (argc != 2) {
+int main(int argc, char *argv[])
+{
+  if (argc != 2)
+  {
     Usage(argv[0]);
   }
 
-  try {
+  try
+  {
 #ifdef USE_GPU
     sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
 #else
@@ -68,7 +76,9 @@ int main(int argc, char *argv[]) {
 
     repetitions = atoi(argv[1]);
     Execute(q);
-  } catch (...) {
+  }
+  catch (...)
+  {
     std::cout << "Failure\n";
     std::terminate();
   }

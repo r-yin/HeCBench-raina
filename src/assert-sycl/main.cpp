@@ -15,11 +15,18 @@
 #include <exception>
 #include <sycl/sycl.hpp>
 
-auto report_error = [] (sycl::exception_list elist) {
-  for (auto &e : elist) {
-    try { std::rethrow_exception(e); }
-    catch (sycl::exception& e) {
-      std::cerr << "Error:\n" << e.what() << std::endl;
+auto report_error = [](sycl::exception_list elist)
+{
+  for (auto &e : elist)
+  {
+    try
+    {
+      std::rethrow_exception(e);
+    }
+    catch (sycl::exception &e)
+    {
+      std::cerr << "Error:\n"
+                << e.what() << std::endl;
     }
   }
 };
@@ -29,7 +36,7 @@ auto report_error = [] (sycl::exception_list elist) {
 void testKernel(int N, sycl::nd_item<1> &item)
 {
   int gid = item.get_global_id(0);
-  assert(gid < N) ;
+  assert(gid < N);
 }
 
 // Performance impact of assert()
@@ -38,18 +45,36 @@ void perfKernel(sycl::nd_item<1> &item)
   int gid = item.get_global_id(0);
   assert(gid <= item.get_local_range(0) * item.get_group_range(0));
   int s = 0;
-  for (int n = 1; n <= gid; n++) {
-    s++; assert(s <= gid);
+  for (int n = 1; n <= gid; n++)
+  {
+    s++;
+    assert(s <= gid);
   }
+}
+
+void do_kernel(sycl::queue &q, sycl::nd_range<1> nd)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { perfKernel(item); }); });
 }
 
 void perfKernel2(sycl::nd_item<1> &item)
 {
   int gid = item.get_global_id(0);
   int s = 0;
-  for (int n = 1; n <= gid; n++) {
-    s++; assert(s <= gid);
+  for (int n = 1; n <= gid; n++)
+  {
+    s++;
+    assert(s <= gid);
   }
+}
+
+void do_kernel_2(sycl::queue &q, sycl::nd_range<1> nd)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { perfKernel2(item); }); });
 }
 
 // Declaration, forward
@@ -73,35 +98,38 @@ int main(int argc, char **argv)
   printf("Test assert completed, returned %s\n",
          testResult ? "OK" : "ERROR!");
 
-  if (!testResult) return EXIT_FAILURE;
+  if (!testResult)
+    return EXIT_FAILURE;
 
   exit(EXIT_SUCCESS);
 }
 
-bool runTest(sycl::queue &q, int argc, char **argv) {
+bool runTest(sycl::queue &q, int argc, char **argv)
+{
   int Nblocks = 2;
   int Nthreads = 32;
 
   // Kernel configuration, where a one-dimensional
   // grid and one-dimensional blocks are configured.
-  sycl::range<1> gws (Nblocks * Nthreads);
-  sycl::range<1> lws (Nthreads);
+  sycl::range<1> gws(Nblocks * Nthreads);
+  sycl::range<1> lws(Nthreads);
 
   printf("\nLaunch kernel to generate assertion failures\n");
 
-  try {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-        testKernel(60, item);
-      });
-    });
+  try
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                                { testKernel(60, item); }); });
 
     // Synchronize (flushes assert output).
     printf("\n-- Begin assert output\n\n");
     q.wait_and_throw();
     printf("\n-- End assert output\n\n");
   }
-  catch (...) {}
+  catch (...)
+  {
+  }
   return true;
 }
 
@@ -110,30 +138,32 @@ bool runPerf(sycl::queue &q, int argc, char **argv)
   int Nblocks = 1000;
   int Nthreads = 256;
 
-  sycl::range<1> gws (Nblocks * Nthreads);
-  sycl::range<1> lws (Nthreads);
+  sycl::range<1> gws(Nblocks * Nthreads);
+  sycl::range<1> lws(Nthreads);
 
   printf("\nLaunch kernel to evaluate the impact of assertion on performance \n");
 
   printf("Each thread in the kernel executes threadID + 1 assertions\n");
+  // warmup
+  do_kernel(q, sycl::nd_range<1>(gws, lws));
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
-  q.submit([&] (sycl::handler &cgh) {
-    cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-      perfKernel(item);
-    });
-  }).wait();
+  do_kernel(q, sycl::nd_range<1>(gws, lws));
+  q.wait();
   auto end = std::chrono::steady_clock::now();
   std::chrono::duration<float> time = end - start;
   printf("Kernel time : %f\n", time.count());
   fflush(stdout);
 
   printf("Each thread in the kernel executes threadID assertions\n");
+  // warmup
+  do_kernel_2(q, sycl::nd_range<1>(gws, lws));
+  q.wait();
+
   start = std::chrono::steady_clock::now();
-  q.submit([&] (sycl::handler &cgh) {
-    cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-      perfKernel2(item);
-    });
-  }).wait();
+  do_kernel_2(q, sycl::nd_range<1>(gws, lws));
+  q.wait();
   end = std::chrono::steady_clock::now();
   time = end - start;
   printf("Kernel time : %f\n", time.count());

@@ -7,12 +7,75 @@
 #include "kernels.h"
 #include "reference.h"
 
-inline int grids(int p, int b, int warpSize) {
+inline int grids(int p, int b, int warpSize)
+{
   int waves = b / warpSize;
   return (p + waves - 1) / waves;
 }
 
-float* attention_device(const float* key, const float* value, const float* query,
+void do_kernel_impl0(sycl::queue &q, sycl::nd_range<1> nd,
+                     const float *d_key, float *d_value, const float *d_query, float *d_dot_product,
+                     float *d_exp_sum, float *d_output, float *d_score, const int n,
+                     const int d)
+{
+  q.memset(d_exp_sum, 0, 4);
+  q.parallel_for(nd, [=](sycl::nd_item<1> item)
+                 { attention_kernel1(d_key, d_query, d_dot_product, d_exp_sum, n, d, item); });
+  q.parallel_for(nd, [=](sycl::nd_item<1> item)
+                 { attention_kernel2(d_exp_sum, d_dot_product, d_score, n, item); });
+  q.parallel_for(nd, [=](sycl::nd_item<1> item)
+                 { attention_kernel3(d_score, d_value, d_output, n, d, item); });
+}
+
+void do_kernel_impl1(sycl::queue &q, sycl::nd_range<1> nd,
+                     const float *d_key, float *d_value, const float *d_query, float *d_dot_product,
+                     float *d_exp_sum, float *d_output, const int n,
+                     const int d)
+{
+  q.memset(d_exp_sum, 0, 4);
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { attention_kernel1_blockReduce(d_key, d_query, d_dot_product,
+                                                              d_exp_sum, n, d, item); }); });
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { attention_kernel2_blockReduce(d_exp_sum, d_dot_product,
+                                                              d_value, d_output, n, d,
+                                                              item); }); });
+}
+
+void do_kernel_impl2(sycl::queue &q, sycl::nd_range<1> nd,
+                     const float *d_key, float *d_value, const float *d_query, float *d_dot_product,
+                     float *d_exp_sum, float *d_output, const int n,
+                     const int d)
+{
+  q.memset(d_exp_sum, 0, 4);
+  q.parallel_for(nd, [=](sycl::nd_item<1> item)
+                 { attention_kernel1_warpReduce(d_key, d_query, d_dot_product,
+                                                d_exp_sum, n, d, item); });
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { attention_kernel2_warpReduce(d_exp_sum, d_dot_product,
+                                                             d_value, d_output, n, d,
+                                                             item); }); });
+}
+void do_kernel_impl3(sycl::queue &q, sycl::nd_range<1> nd,
+                     const float *d_key, float *d_value, const float *d_query, float *d_dot_product,
+                     float *d_exp_sum, float *d_output, const int n,
+                     const int d)
+{
+  q.memset(d_exp_sum, 0, 4);
+  q.parallel_for(nd, [=](sycl::nd_item<1> item)
+                 { attention_kernel1_warpReduce(d_key, d_query, d_dot_product,
+                                                d_exp_sum, n, d, item); });
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for(nd, [=](sycl::nd_item<1> item)
+                              { attention_kernel2_blockReduce(d_exp_sum, d_dot_product,
+                                                              d_value, d_output, n, d,
+                                                              item); }); });
+}
+
+float *attention_device(const float *key, const float *value, const float *query,
                         const int n, const int d, const int impl_num, const int repeat)
 {
 #ifdef USE_GPU
@@ -53,33 +116,23 @@ float* attention_device(const float* key, const float* value, const float* query
   d_exp_sum = sycl::malloc_device<float>(1, q);
 
   // result
-  float *output = (float*) malloc (q_size_bytes);
+  float *output = (float *)malloc(q_size_bytes);
   float *d_output;
   d_output = sycl::malloc_device<float>(d, q);
 
   q.wait();
 
-  if (impl_num == 3) {
-
+  if (impl_num == 3)
+  {
+    // warmup
+    do_kernel_impl3(q, sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256), sycl::range<1>(256)),
+                    d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     auto start = std::chrono::steady_clock::now();
 
-    for (int k = 0; k < repeat; k++) {
-      q.memset(d_exp_sum, 0, 4);
-      q.parallel_for(sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256),
-                                       sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel1_warpReduce(d_key, d_query, d_dot_product,
-                                              d_exp_sum, n, d, item);
-                         });
-      q.submit([&](sycl::handler &cgh) {
-        cgh.parallel_for(sycl::nd_range<1>(sycl::range<1>(d * 256),
-                                           sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel2_blockReduce(d_exp_sum, d_dot_product,
-                                               d_value, d_output, n, d,
-                                               item);
-                         });
-      });
+    for (int k = 0; k < repeat; k++)
+    {
+      do_kernel_impl3(q, sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256), sycl::range<1>(256)),
+                      d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     }
 
     q.wait();
@@ -89,27 +142,17 @@ float* attention_device(const float* key, const float* value, const float* query
     fflush(stdout);
   }
 
-  else if (impl_num == 2) {
-
+  else if (impl_num == 2)
+  {
+    // warmup
+    do_kernel_impl2(q, sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256), sycl::range<1>(256)),
+                    d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     auto start = std::chrono::steady_clock::now();
 
-    for (int k = 0; k < repeat; k++) {
-      q.memset(d_exp_sum, 0, 4);
-      q.parallel_for(sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256),
-                                       sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel1_warpReduce(d_key, d_query, d_dot_product,
-                                              d_exp_sum, n, d, item);
-                         });
-      q.submit([&](sycl::handler &cgh) {
-        cgh.parallel_for(sycl::nd_range<1>(sycl::range<1>(grids(d, 256, warpSize) * 256),
-                                           sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel2_warpReduce(d_exp_sum, d_dot_product,
-                                               d_value, d_output, n, d,
-                                               item);
-                         });
-      });
+    for (int k = 0; k < repeat; k++)
+    {
+      do_kernel_impl2(q, sycl::nd_range<1>(sycl::range<1>(grids(n, 256, warpSize) * 256), sycl::range<1>(256)),
+                      d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     }
 
     q.wait();
@@ -119,29 +162,17 @@ float* attention_device(const float* key, const float* value, const float* query
     fflush(stdout);
   }
 
-  else if (impl_num == 1) {
-
+  else if (impl_num == 1)
+  {
+    // warmup
+    do_kernel_impl1(q, sycl::nd_range<1>(sycl::range<1>(n * 256), sycl::range<1>(256)),
+                    d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     auto start = std::chrono::steady_clock::now();
 
-    for (int k = 0; k < repeat; k++) {
-      q.memset(d_exp_sum, 0, 4);
-      q.submit([&](sycl::handler &cgh) {
-        cgh.parallel_for(sycl::nd_range<1>(sycl::range<1>(n * 256),
-                                           sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel1_blockReduce(d_key, d_query, d_dot_product,
-                                               d_exp_sum, n, d, item);
-                         });
-      });
-      q.submit([&](sycl::handler &cgh) {
-        cgh.parallel_for(sycl::nd_range<1>(sycl::range<1>(d * 256),
-                                           sycl::range<1>(256)),
-                         [=](sycl::nd_item<1> item) {
-                           attention_kernel2_blockReduce(d_exp_sum, d_dot_product,
-                                               d_value, d_output, n, d,
-                                               item);
-                         });
-      });
+    for (int k = 0; k < repeat; k++)
+    {
+      do_kernel_impl1(q, sycl::nd_range<1>(sycl::range<1>(n * 256), sycl::range<1>(256)),
+                      d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, n, d);
     }
 
     q.wait();
@@ -151,35 +182,21 @@ float* attention_device(const float* key, const float* value, const float* query
     fflush(stdout);
   }
 
-  else {
+  else
+  {
     float *d_score;
     d_score = sycl::malloc_device<float>(n, q);
 
+    // warmup
+    do_kernel_impl0(q, sycl::nd_range<1>(sycl::range<1>((n + 255) / 256) * sycl::range<1>(256), sycl::range<1>(256)),
+                    d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, d_score, n, d);
+
     auto start = std::chrono::steady_clock::now();
 
-    for (int k = 0; k < repeat; k++) {
-      q.memset(d_exp_sum, 0, 4);
-      q.parallel_for(
-          sycl::nd_range<1>(sycl::range<1>((n + 255) / 256) *
-                            sycl::range<1>(256),
-                            sycl::range<1>(256)),
-          [=](sycl::nd_item<1> item) {
-            attention_kernel1(d_key, d_query, d_dot_product, d_exp_sum, n, d, item);
-          });
-      q.parallel_for(
-          sycl::nd_range<1>(sycl::range<1>((n + 255) / 256) *
-                            sycl::range<1>(256),
-                            sycl::range<1>(256)),
-          [=](sycl::nd_item<1> item) {
-            attention_kernel2(d_exp_sum, d_dot_product, d_score, n, item);
-          });
-      q.parallel_for(
-          sycl::nd_range<1>(sycl::range<1>((d + 255) / 256) *
-                            sycl::range<1>(256),
-                            sycl::range<1>(256)),
-          [=](sycl::nd_item<1> item) {
-            attention_kernel3(d_score, d_value, d_output, n, d, item);
-          });
+    for (int k = 0; k < repeat; k++)
+    {
+      do_kernel_impl0(q, sycl::nd_range<1>(sycl::range<1>((n + 255) / 256) * sycl::range<1>(256), sycl::range<1>(256)),
+                      d_key, d_value, d_query, d_dot_product, d_exp_sum, d_output, d_score, n, d);
     }
 
     q.wait();
@@ -199,8 +216,10 @@ float* attention_device(const float* key, const float* value, const float* query
   return output;
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 5) {
+int main(int argc, char *argv[])
+{
+  if (argc != 5)
+  {
     printf("Usage: %s <rows> <columns> <implementation> <repeat>\n", argv[0]);
     printf("implementation 0: naive\n");
     printf("implementation 1: fused kernels with block reduce\n");
@@ -219,25 +238,28 @@ int main(int argc, char* argv[]) {
   size_t q_size_bytes = q_size * sizeof(float);
   size_t kv_size_bytes = kv_size * sizeof(float);
 
-  float* key = (float*) malloc (kv_size_bytes);
-  float* value = (float*) malloc (kv_size_bytes);
-  float* query = (float*) malloc (q_size_bytes);
+  float *key = (float *)malloc(kv_size_bytes);
+  float *value = (float *)malloc(kv_size_bytes);
+  float *query = (float *)malloc(q_size_bytes);
 
   std::mt19937 gen(19937);
   std::uniform_real_distribution<float> dist(-0.01f, 0.01f);
 
-  for (size_t i = 0; i < kv_size; i++) {
+  for (size_t i = 0; i < kv_size; i++)
+  {
     key[i] = dist(gen);
     value[i] = dist(gen);
     query[i % d] = dist(gen);
   }
 
-  float* hout = attention_host(key, value, query, n, d);
-  float* dout = attention_device(key, value, query, n, d, k, r);
+  float *hout = attention_host(key, value, query, n, d);
+  float *dout = attention_device(key, value, query, n, d, k, r);
 
   bool ok = true;
-  for (int i = 0; i < d; i++) {
-    if (fabsf(hout[i] - dout[i]) > 1e-3f) {
+  for (int i = 0; i < d; i++)
+  {
+    if (fabsf(hout[i] - dout[i]) > 1e-3f)
+    {
       ok = false;
       break;
     }

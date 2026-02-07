@@ -8,71 +8,14 @@
 #include <sycl/sycl.hpp>
 #include "reference.h"
 
-int main(int argc, char* argv[]) {
-
-  if (argc != 7) {
-    printf("Usage: %s <rows> <cols> <cases> <controls> "
-           "<threads> <repeat>\n", argv[0]);
-    return 1;
-  }
-
-  unsigned int rows = atoi(argv[1]);
-  unsigned int cols = atoi(argv[2]);
-  int ncases = atoi(argv[3]);
-  int ncontrols = atoi(argv[4]);
-  int nthreads = atoi(argv[5]);
-  int repeat = atoi(argv[6]);
-
-  printf("Individuals=%d SNPs=%d cases=%d controls=%d nthreads=%d\n",
-         rows,cols,ncases,ncontrols,nthreads);
-
-  size_t size = (size_t)rows * (size_t)cols;
-  printf("Size of the data = %lu\n",size);
-
-  // allocate SNP host data 
-  size_t snpdata_size = sizeof(unsigned char) * size;
-  size_t result_size = sizeof(float) * cols;
-
-  unsigned char *dataT = (unsigned char*)malloc(snpdata_size);
-  float* h_results = (float*) malloc(result_size);
-  float* cpu_results = (float*) malloc(result_size);
-
-  if(dataT == NULL || h_results == NULL || cpu_results == NULL) {
-    printf("ERROR: Memory for data not allocated.\n");
-    if (dataT) free(dataT);
-    if (h_results) free(h_results);
-    return 1;
-  }
-
-  std::mt19937 gen(19937); // mersenne_twister_engin
-  std::uniform_int_distribution<> distrib(0, 2);
-  for (size_t i = 0; i < snpdata_size; i++) {
-    dataT[i] = distrib(gen) + '0';
-  }
-
-#ifdef USE_GPU
-  sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
-#else
-  sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
-#endif
-
-  // allocate SNP device data
-  unsigned char *snpdata = sycl::malloc_device<unsigned char>(size, q);
-  float *chi_result = sycl::malloc_device<float>(cols, q);
-
-  q.memcpy(snpdata, dataT, snpdata_size);
-
-  unsigned jobs = cols;
-  sycl::range<1> gws ((jobs + nthreads - 1)/nthreads * nthreads);
-  sycl::range<1> lws (nthreads);
-
-  q.wait();
-  auto start = std::chrono::steady_clock::now();
-
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&](sycl::handler& cgh) {
-      cgh.parallel_for<class chi2>(
-        sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
+void do_kernel_chi2(sycl::queue &q, sycl::nd_range<1> nd,
+                    unsigned char *snpdata, float *chi_result, unsigned int cols,
+                    int ncases, int ncontrols)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class chi2>(
+                 nd, [=](sycl::nd_item<1> item)
+                 {
 
         int tid  = item.get_global_id(0);
         if (tid >= cols) return;
@@ -124,9 +67,83 @@ int main(int argc, char* argv[]) {
           chisquare += numerator1 * numerator1 / Cexpected[p] +
                        numerator2 * numerator2 / Conexpected[p];
         }
-        chi_result[tid] = chisquare;
-      });
-    });
+        chi_result[tid] = chisquare; }); });
+}
+
+int main(int argc, char *argv[])
+{
+
+  if (argc != 7)
+  {
+    printf("Usage: %s <rows> <cols> <cases> <controls> "
+           "<threads> <repeat>\n",
+           argv[0]);
+    return 1;
+  }
+
+  unsigned int rows = atoi(argv[1]);
+  unsigned int cols = atoi(argv[2]);
+  int ncases = atoi(argv[3]);
+  int ncontrols = atoi(argv[4]);
+  int nthreads = atoi(argv[5]);
+  int repeat = atoi(argv[6]);
+
+  printf("Individuals=%d SNPs=%d cases=%d controls=%d nthreads=%d\n",
+         rows, cols, ncases, ncontrols, nthreads);
+
+  size_t size = (size_t)rows * (size_t)cols;
+  printf("Size of the data = %zu\n", size);
+
+  // allocate SNP host data
+  size_t snpdata_size = sizeof(unsigned char) * size;
+  size_t result_size = sizeof(float) * cols;
+
+  unsigned char *dataT = (unsigned char *)malloc(snpdata_size);
+  float *h_results = (float *)malloc(result_size);
+  float *cpu_results = (float *)malloc(result_size);
+
+  if (dataT == NULL || h_results == NULL || cpu_results == NULL)
+  {
+    printf("ERROR: Memory for data not allocated.\n");
+    if (dataT)
+      free(dataT);
+    if (h_results)
+      free(h_results);
+    return 1;
+  }
+
+  std::mt19937 gen(19937); // mersenne_twister_engin
+  std::uniform_int_distribution<> distrib(0, 2);
+  for (size_t i = 0; i < snpdata_size; i++)
+  {
+    dataT[i] = distrib(gen) + '0';
+  }
+
+#ifdef USE_GPU
+  sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
+#else
+  sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
+#endif
+
+  // allocate SNP device data
+  unsigned char *snpdata = sycl::malloc_device<unsigned char>(size, q);
+  float *chi_result = sycl::malloc_device<float>(cols, q);
+
+  q.memcpy(snpdata, dataT, snpdata_size);
+
+  unsigned jobs = cols;
+  sycl::range<1> gws((jobs + nthreads - 1) / nthreads * nthreads);
+  sycl::range<1> lws(nthreads);
+  q.wait();
+
+  // warmup
+  do_kernel_chi2(q, sycl::nd_range<1>(gws, lws), snpdata, chi_result, cols, ncases, ncontrols);
+  q.wait();
+  auto start = std::chrono::steady_clock::now();
+
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_chi2(q, sycl::nd_range<1>(gws, lws), snpdata, chi_result, cols, ncases, ncontrols);
   }
   q.wait();
 
@@ -142,7 +159,7 @@ int main(int argc, char* argv[]) {
 
   start = std::chrono::steady_clock::now();
 
-  cpu_kernel(rows,cols,ncases,ncontrols,dataT,cpu_results);
+  cpu_kernel(rows, cols, ncases, ncontrols, dataT, cpu_results);
 
   end = std::chrono::steady_clock::now();
   time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
@@ -150,8 +167,10 @@ int main(int argc, char* argv[]) {
 
   // verify
   int error = 0;
-  for(unsigned int k = 0; k < jobs; k++) {
-    if (std::fabs(cpu_results[k] - h_results[k]) > 1e-4) error++;
+  for (unsigned int k = 0; k < jobs; k++)
+  {
+    if (std::fabs(cpu_results[k] - h_results[k]) > 1e-4)
+      error++;
   }
   printf("%s\n", error ? "FAIL" : "PASS");
 

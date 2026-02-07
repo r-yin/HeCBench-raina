@@ -27,12 +27,12 @@
 #include <chrono>
 #include <sycl/sycl.hpp>
 
-#define MAXDISTANCE    (200)
+#define MAXDISTANCE (200)
 
 /**
  * Returns the lesser of the two unsigned integers a and b
  */
-unsigned int minimum(unsigned int a, unsigned int b) 
+unsigned int minimum(unsigned int a, unsigned int b)
 {
   return (b < a) ? b : a;
 }
@@ -44,8 +44,8 @@ unsigned int minimum(unsigned int a, unsigned int b)
  * @param intermediate node between two nodes of a graph
  * @param number of nodes in the graph
  */
-void floydWarshallCPUReference(unsigned int * pathDistanceMatrix,
-    unsigned int * pathMatrix, unsigned int numNodes)
+void floydWarshallCPUReference(unsigned int *pathDistanceMatrix,
+                               unsigned int *pathMatrix, unsigned int numNodes)
 {
   unsigned int distanceYtoX, distanceYtoK, distanceKtoX, indirectDistance;
 
@@ -62,12 +62,12 @@ void floydWarshallCPUReference(unsigned int * pathDistanceMatrix,
    *
    * ShortestPath(i,j,k) = min(ShortestPath(i,j,k-1), ShortestPath(i,k,k-1) + ShortestPath(k,j,k-1))
    */
-  for(unsigned int k = 0; k < numNodes; ++k)
+  for (unsigned int k = 0; k < numNodes; ++k)
   {
-    for(unsigned int y = 0; y < numNodes; ++y)
+    for (unsigned int y = 0; y < numNodes; ++y)
     {
-      yXwidth =  y*numNodes;
-      for(unsigned int x = 0; x < numNodes; ++x)
+      yXwidth = y * numNodes;
+      for (unsigned int x = 0; x < numNodes; ++x)
       {
         distanceYtoX = pathDistanceMatrix[yXwidth + x];
         distanceYtoK = pathDistanceMatrix[yXwidth + k];
@@ -75,16 +75,37 @@ void floydWarshallCPUReference(unsigned int * pathDistanceMatrix,
 
         indirectDistance = distanceYtoK + distanceKtoX;
 
-        if(indirectDistance < distanceYtoX)
+        if (indirectDistance < distanceYtoX)
         {
           pathDistanceMatrix[yXwidth + x] = indirectDistance;
-          pathMatrix[yXwidth + x]         = k;
+          pathMatrix[yXwidth + x] = k;
         }
       }
     }
   }
 }
 
+void do_kernel_path_distance(sycl::queue &q, sycl::nd_range<2> nd,
+                             unsigned int *pathDistanceBuffer, unsigned int *pathBuffer,
+                             unsigned int numNodes, unsigned int k)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class path_distance>(
+                 nd, [=](sycl::nd_item<2> item)
+                 {
+          int xValue = item.get_global_id(1);
+          int yValue = item.get_global_id(0); 
+
+          int oldWeight = pathDistanceBuffer[yValue * numNodes + xValue];
+          int tempWeight = pathDistanceBuffer[yValue * numNodes + k] + 
+                           pathDistanceBuffer[k * numNodes + xValue];
+
+          if (tempWeight < oldWeight)
+          {
+              pathDistanceBuffer[yValue * numNodes + xValue] = tempWeight;
+              pathBuffer[yValue * numNodes + xValue] = k;
+          } }); });
+}
 
 /*!
  * The floyd Warshall algorithm is a multipass algorithm
@@ -109,9 +130,10 @@ void floydWarshallCPUReference(unsigned int * pathDistanceMatrix,
  * provided with the sample
  */
 
-
-int main(int argc, char** argv) {
-  if (argc != 4) {
+int main(int argc, char **argv)
+{
+  if (argc != 4)
+  {
     printf("Usage: %s <number of nodes> <iterations> <block size>\n", argv[0]);
     return 1;
   }
@@ -121,36 +143,37 @@ int main(int argc, char** argv) {
   unsigned int blockSize = atoi(argv[3]);
 
   // numNodes is a multiple of blockSize
-  if(numNodes % blockSize != 0) {
+  if (numNodes % blockSize != 0)
+  {
     numNodes = (numNodes / blockSize + 1) * blockSize;
   }
 
   // allocate and init memory used by host
-  unsigned int* pathMatrix = NULL;
-  unsigned int* pathDistanceMatrix = NULL;
-  unsigned int* verificationPathDistanceMatrix = NULL;
-  unsigned int* verificationPathMatrix = NULL;
+  unsigned int *pathMatrix = NULL;
+  unsigned int *pathDistanceMatrix = NULL;
+  unsigned int *verificationPathDistanceMatrix = NULL;
+  unsigned int *verificationPathMatrix = NULL;
   unsigned int matrixSize;
   unsigned int matrixSizeBytes;
 
   matrixSize = numNodes * numNodes;
   matrixSizeBytes = numNodes * numNodes * sizeof(unsigned int);
-  pathDistanceMatrix = (unsigned int *) malloc(matrixSizeBytes);
-  assert (pathDistanceMatrix != NULL) ;
+  pathDistanceMatrix = (unsigned int *)malloc(matrixSizeBytes);
+  assert(pathDistanceMatrix != NULL);
 
-  pathMatrix = (unsigned int *) malloc(matrixSizeBytes);
-  assert (pathMatrix != NULL) ;
+  pathMatrix = (unsigned int *)malloc(matrixSizeBytes);
+  assert(pathMatrix != NULL);
 
   // input must be initialized; otherwise host and device results may be different
   srand(2);
-  for(unsigned int i = 0; i < numNodes; i++)
-    for(unsigned int j = 0; j < numNodes; j++)
+  for (unsigned int i = 0; i < numNodes; i++)
+    for (unsigned int j = 0; j < numNodes; j++)
     {
-      int index = i*numNodes + j;
+      int index = i * numNodes + j;
       pathDistanceMatrix[index] = rand() % (MAXDISTANCE + 1);
     }
 
-  for(unsigned int i = 0; i < numNodes; ++i)
+  for (unsigned int i = 0; i < numNodes; ++i)
   {
     unsigned int iXWidth = i * numNodes;
     pathDistanceMatrix[iXWidth + i] = 0;
@@ -162,9 +185,9 @@ int main(int argc, char** argv) {
    * passes through an intermediate node k
    * Initialized such that pathMatrix(i,j) = i
    */
-  for(unsigned int i = 0; i < numNodes; ++i)
+  for (unsigned int i = 0; i < numNodes; ++i)
   {
-    for(unsigned int j = 0; j < i; ++j)
+    for (unsigned int j = 0; j < i; ++j)
     {
       pathMatrix[i * numNodes + j] = i;
       pathMatrix[j * numNodes + i] = j;
@@ -172,10 +195,10 @@ int main(int argc, char** argv) {
     pathMatrix[i * numNodes + i] = i;
   }
 
-  verificationPathDistanceMatrix = (unsigned int *) malloc(matrixSizeBytes);
-  assert (verificationPathDistanceMatrix != NULL);
+  verificationPathDistanceMatrix = (unsigned int *)malloc(matrixSizeBytes);
+  assert(verificationPathDistanceMatrix != NULL);
 
-  verificationPathMatrix = (unsigned int *) malloc(matrixSizeBytes);
+  verificationPathMatrix = (unsigned int *)malloc(matrixSizeBytes);
   assert(verificationPathMatrix != NULL);
 
   memcpy(verificationPathDistanceMatrix, pathDistanceMatrix, matrixSizeBytes);
@@ -192,22 +215,24 @@ int main(int argc, char** argv) {
   unsigned int globalThreads[2] = {numNodes, numNodes};
   unsigned int localThreads[2] = {blockSize, blockSize};
 
-  if((unsigned int)(localThreads[0] * localThreads[0]) >256)
+  if ((unsigned int)(localThreads[0] * localThreads[0]) > 256)
   {
     blockSize = 16;
     localThreads[0] = blockSize;
     localThreads[1] = blockSize;
   }
 
-  sycl::range<2> gws (globalThreads[0], globalThreads[1]);
-  sycl::range<2> lws (localThreads[0], localThreads[1]);
+  sycl::range<2> gws(globalThreads[0], globalThreads[1]);
+  sycl::range<2> lws(localThreads[0], localThreads[1]);
 
   unsigned int *pathDistanceBuffer = sycl::malloc_device<unsigned int>(matrixSize, q);
   unsigned int *pathBuffer = sycl::malloc_device<unsigned int>(matrixSize, q);
 
   float total_time = 0.f;
 
-  for (unsigned int n = 0; n < numIterations; n++) {
+  unsigned int warmup = 10;
+  for (unsigned int n = 0; n < numIterations; n++)
+  {
     /*
      * The floyd Warshall algorithm is a multipass algorithm
      * that calculates the shortest path between each pair of
@@ -226,30 +251,26 @@ int main(int argc, char** argv) {
      * path goes for each pair of nodes.
      */
 
+    // warmup
+    if (n == 0)
+    {
+      q.memcpy(pathDistanceBuffer, pathDistanceMatrix, matrixSizeBytes);
+      q.wait();
+      for (unsigned int k = 0; k < warmup; k++)
+      {
+        do_kernel_path_distance(q, sycl::nd_range<2>(gws, lws), pathDistanceBuffer, pathBuffer, numNodes, k);
+      }
+      q.wait();
+    }
+
     q.memcpy(pathDistanceBuffer, pathDistanceMatrix, matrixSizeBytes);
 
     q.wait();
     auto start = std::chrono::steady_clock::now();
 
-    for(unsigned int k = 0; k < numPasses; k++)
+    for (unsigned int k = 0; k < numPasses; k++)
     {
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class path_distance>(
-          sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
-          int xValue = item.get_global_id(1);
-          int yValue = item.get_global_id(0); 
-
-          int oldWeight = pathDistanceBuffer[yValue * numNodes + xValue];
-          int tempWeight = pathDistanceBuffer[yValue * numNodes + k] + 
-                           pathDistanceBuffer[k * numNodes + xValue];
-
-          if (tempWeight < oldWeight)
-          {
-              pathDistanceBuffer[yValue * numNodes + xValue] = tempWeight;
-              pathBuffer[yValue * numNodes + xValue] = k;
-          }
-        });
-      });
+      do_kernel_path_distance(q, sycl::nd_range<2>(gws, lws), pathDistanceBuffer, pathBuffer, numNodes, k);
     }
 
     q.wait();
@@ -267,25 +288,27 @@ int main(int argc, char** argv) {
 
   // verify
   floydWarshallCPUReference(verificationPathDistanceMatrix,
-      verificationPathMatrix, numNodes);
-  if(memcmp(pathDistanceMatrix, verificationPathDistanceMatrix,
-        numNodes*numNodes*sizeof(unsigned int)) == 0)
+                            verificationPathMatrix, numNodes);
+  if (memcmp(pathDistanceMatrix, verificationPathDistanceMatrix,
+             numNodes * numNodes * sizeof(unsigned int)) == 0)
   {
     printf("PASS\n");
   }
   else
   {
     printf("FAIL\n");
-    if (numNodes <= 8) 
+    if (numNodes <= 8)
     {
-      for (unsigned int i = 0; i < numNodes; i++) {
+      for (unsigned int i = 0; i < numNodes; i++)
+      {
         for (unsigned int j = 0; j < numNodes; j++)
-          printf("host: %u ", verificationPathDistanceMatrix[i*numNodes+j]);
+          printf("host: %u ", verificationPathDistanceMatrix[i * numNodes + j]);
         printf("\n");
       }
-      for (unsigned int i = 0; i < numNodes; i++) {
+      for (unsigned int i = 0; i < numNodes; i++)
+      {
         for (unsigned int j = 0; j < numNodes; j++)
-          printf("device: %u ", pathDistanceMatrix[i*numNodes+j]);
+          printf("device: %u ", pathDistanceMatrix[i * numNodes + j]);
         printf("\n");
       }
     }

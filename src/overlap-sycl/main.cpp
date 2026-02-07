@@ -32,11 +32,14 @@
 #include <sycl/sycl.hpp>
 
 void incKernel(sycl::nd_item<3> &item, int *g_out, const int *g_in,
-               int N, int inner_reps) {
+               int N, int inner_reps)
+{
   int idx = item.get_global_id(2);
 
-  if (idx < N) {
-    for (int i = 0; i < inner_reps; ++i) {
+  if (idx < N)
+  {
+    for (int i = 0; i < inner_reps; ++i)
+    {
       g_out[idx] = (i == 0 ? g_in[idx] : g_out[idx]) + 1;
     }
   }
@@ -53,20 +56,21 @@ int *d_data_out[STREAM_COUNT];
 sycl::queue q[STREAM_COUNT];
 
 int N = 1 << 22;
-int nreps = 10;  // number of times each experiment is repeated
-int inner_reps = 5;  // loop iterations in the GPU kernel
+int nreps = 10;     // number of times each experiment is repeated
+int inner_reps = 5; // loop iterations in the GPU kernel
 
 int memsize;
 
-sycl::range<3> lws (1, 1, 256);
-sycl::range<3> gws (1, 1, N);
+sycl::range<3> lws(1, 1, 256);
+sycl::range<3> gws(1, 1, N);
 
-
+void do_kernel_inc(sycl::queue &q, sycl::nd_range<3> nd,
+                   const int cur_stream);
 float processWithStreams(int streams_used);
 bool check();
 
-
-int main(int argc, char *argv[]) {
+int main(int argc, char *argv[])
+{
 
   printf("Length of the array = %d\n", N);
 
@@ -74,12 +78,13 @@ int main(int argc, char *argv[]) {
 
   // Allocate resources
 #ifdef USE_GPU
-  sycl::queue q0 (sycl::gpu_selector_v, sycl::property::queue::in_order());
+  sycl::queue q0(sycl::gpu_selector_v, sycl::property::queue::in_order());
 #else
-  sycl::queue q0 (sycl::cpu_selector_v, sycl::property::queue::in_order());
+  sycl::queue q0(sycl::cpu_selector_v, sycl::property::queue::in_order());
 #endif
 
-  for (int i = 0; i < STREAM_COUNT; ++i) {
+  for (int i = 0; i < STREAM_COUNT; ++i)
+  {
 #ifdef USE_GPU
     q[i] = sycl::queue(sycl::gpu_selector_v, sycl::property::queue::in_order());
 #else
@@ -96,7 +101,8 @@ int main(int argc, char *argv[]) {
   }
 
   // initialize host memory
-  for (int i = 0; i < STREAM_COUNT; ++i) {
+  for (int i = 0; i < STREAM_COUNT; ++i)
+  {
     memset(h_data_in[i], 0, memsize);
   }
 
@@ -124,7 +130,8 @@ int main(int argc, char *argv[]) {
   printf("\n%s\n", bResults ? "PASS" : "FAIL");
 
   // Free resources
-  for (int i = 0; i < STREAM_COUNT; ++i) {
+  for (int i = 0; i < STREAM_COUNT; ++i)
+  {
     sycl::free(h_data_in[i], q0);
     sycl::free(d_data_in[i], q0);
 
@@ -136,9 +143,33 @@ int main(int argc, char *argv[]) {
   exit(bResults ? EXIT_SUCCESS : EXIT_FAILURE);
 }
 
-float processWithStreams(int streams_used) {
+void do_kernel_inc(sycl::queue &q, sycl::nd_range<3> nd,
+                   const int current_stream)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
+      auto din = d_data_in[current_stream];
+      auto dout = d_data_out[current_stream];
+      auto n = N;
+      auto ireps = inner_reps;
+      cgh.parallel_for<class inc>(nd, [=] (sycl::nd_item<3> item) {
+        incKernel(item, dout, din, n, ireps);
+      }); });
+}
+
+float processWithStreams(int streams_used)
+{
   int current_stream = 0;
 
+  // warmup every stream
+  for (int i = 0; i < streams_used; ++i)
+  {
+    do_kernel_inc(q[i], sycl::nd_range<3>(gws, lws), i);
+  }
+  for (int i = 0; i < streams_used; ++i)
+  {
+    q[i].wait();
+  }
   auto start = std::chrono::steady_clock::now();
 
   // Do processing in a loop
@@ -148,19 +179,12 @@ float processWithStreams(int streams_used) {
   // which the copy and kernel commands are enqueued in the stream
   // has an influence on the achieved overlap.
 
-  for (int i = 0; i < nreps; ++i) {
+  for (int i = 0; i < nreps; ++i)
+  {
     int next_stream = (current_stream + 1) % streams_used;
 
     // Process current frame
-    q[current_stream].submit([&] (sycl::handler &cgh) {
-      auto din = d_data_in[current_stream];
-      auto dout = d_data_out[current_stream];
-      auto n = N;
-      auto ireps = inner_reps;
-      cgh.parallel_for<class inc>(sycl::nd_range<3>(gws, lws), [=] (sycl::nd_item<3> item) {
-        incKernel(item, dout, din, n, ireps);
-      });
-    });
+    do_kernel_inc(q[current_stream], sycl::nd_range<3>(gws, lws), current_stream);
 
     // Upload next frame
     q[next_stream].memcpy(d_data_in[next_stream], h_data_in[next_stream], memsize);
@@ -171,7 +195,8 @@ float processWithStreams(int streams_used) {
     current_stream = next_stream;
   }
 
-  for (int i = 0; i < streams_used; i++) q[i].wait();
+  for (int i = 0; i < streams_used; i++)
+    q[i].wait();
 
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
@@ -179,11 +204,14 @@ float processWithStreams(int streams_used) {
   return (time * 1e-6f); // milliseconds
 }
 
-bool check() {
+bool check()
+{
   bool passed = true;
 
-  for (int j = 0; j < STREAM_COUNT; ++j) {
-    for (int i = 0; i < N; ++i) {
+  for (int j = 0; j < STREAM_COUNT; ++j)
+  {
+    for (int i = 0; i < N; ++i)
+    {
       passed &= (h_data_out[j][i] == inner_reps);
     }
   }

@@ -23,31 +23,31 @@ void DCT8x8(
     unsigned int stride,
     unsigned int imageH,
     unsigned int imageW,
-    int dir
-);
+    int dir);
 
-void Verify(const float* h_OutputGPU, 
-                  float* h_OutputCPU, 
-            const float* h_Input, 
+void Verify(const float *h_OutputGPU,
+            float *h_OutputCPU,
+            const float *h_Input,
             const unsigned int stride,
             const unsigned int imageH,
             const unsigned int imageW,
-            const int dir )
+            const int dir)
 {
-  printf("Comparing against Host/C++ computation...\n"); 
+  printf("Comparing against Host/C++ computation...\n");
   DCT8x8CPU(h_OutputCPU, h_Input, stride, imageH, imageW, dir);
   double sum = 0, delta = 0;
   double L2norm;
-  for(unsigned int i = 0; i < imageH; i++)
-    for(unsigned int j = 0; j < imageW; j++){
+  for (unsigned int i = 0; i < imageH; i++)
+    for (unsigned int j = 0; j < imageW; j++)
+    {
       sum += h_OutputCPU[i * stride + j] * h_OutputCPU[i * stride + j];
-      delta += (h_OutputGPU[i * stride + j] - h_OutputCPU[i * stride + j]) * 
+      delta += (h_OutputGPU[i * stride + j] - h_OutputCPU[i * stride + j]) *
                (h_OutputGPU[i * stride + j] - h_OutputCPU[i * stride + j]);
     }
   L2norm = std::sqrt(delta / sum);
   printf("Relative L2 norm: %.3e\n\n", L2norm);
-  if (L2norm < 1E-6) 
-    printf("PASS\n"); 
+  if (L2norm < 1E-6)
+    printf("PASS\n");
   else
     printf("FAIL\n");
 }
@@ -57,7 +57,8 @@ void Verify(const float* h_OutputGPU,
 ////////////////////////////////////////////////////////////////////////////////
 int main(int argc, char **argv)
 {
-  if (argc != 4) {
+  if (argc != 4)
+  {
     printf("Usage: %s <image width> <image height> <repeat>\n", argv[0]);
     return 1;
   }
@@ -68,12 +69,12 @@ int main(int argc, char **argv)
 
   printf("Allocating and initializing host memory...\n");
   float *h_Input, *h_OutputCPU, *h_OutputGPU;
-  h_Input     = (float *)malloc(imageH * stride * sizeof(float));
+  h_Input = (float *)malloc(imageH * stride * sizeof(float));
   h_OutputCPU = (float *)malloc(imageH * stride * sizeof(float));
   h_OutputGPU = (float *)malloc(imageH * stride * sizeof(float));
   srand(2009);
-  for(unsigned int i = 0; i < imageH; i++)
-    for(unsigned int j = 0; j < imageW; j++)
+  for (unsigned int i = 0; i < imageH; i++)
+    for (unsigned int j = 0; j < imageW; j++)
       h_Input[i * stride + j] = (float)rand() / (float)RAND_MAX;
 
 #ifdef USE_GPU
@@ -92,9 +93,22 @@ int main(int argc, char **argv)
   int dir = DCT_FORWARD;
 
   q.wait();
+
+  // warmup dct
+  DCT8x8(
+      q,
+      d_Output,
+      d_Input,
+      stride,
+      imageH,
+      imageW,
+      dir);
+
+  q.wait();
   auto start = std::chrono::steady_clock::now();
 
-  for(int iter = 0; iter < numIterations; iter++)
+  for (int iter = 0; iter < numIterations; iter++)
+  {
     DCT8x8(
         q,
         d_Output,
@@ -102,7 +116,8 @@ int main(int argc, char **argv)
         stride,
         imageH,
         imageW,
-        dir );
+        dir);
+  }
 
   q.wait();
   auto end = std::chrono::steady_clock::now();
@@ -118,9 +133,21 @@ int main(int argc, char **argv)
 
   dir = DCT_INVERSE;
 
+  // warmup inverse dct
+  DCT8x8(
+      q,
+      d_Output,
+      d_Input,
+      stride,
+      imageH,
+      imageW,
+      dir);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for(int iter = 0; iter < numIterations; iter++)
+  for (int iter = 0; iter < numIterations; iter++)
+  {
     DCT8x8(
         q,
         d_Output,
@@ -128,7 +155,8 @@ int main(int argc, char **argv)
         stride,
         imageH,
         imageW,
-        dir );
+        dir);
+  }
 
   q.wait();
   end = std::chrono::steady_clock::now();

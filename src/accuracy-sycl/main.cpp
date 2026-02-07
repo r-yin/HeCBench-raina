@@ -8,7 +8,8 @@
 #define GPU_NUM_THREADS 256
 
 template <typename T>
-void BlockReduce(T &input, sycl::nd_item<1> &item) {
+void BlockReduce(T &input, sycl::nd_item<1> &item)
+{
   input = sycl::reduce_over_group(item.get_group(), input, sycl::plus<>());
 }
 
@@ -17,41 +18,59 @@ void accuracy_kernel(
     const int N,
     const int D,
     const int top_k,
-    const float* __restrict Xdata,
-    const int* __restrict labelData,
-    int* accuracy)
+    const float *__restrict Xdata,
+    const int *__restrict labelData,
+    int *accuracy)
 {
   int count = 0;
 
-  for (int row = item.get_group(0); row < N; row += item.get_group_range(0)) {
+  for (int row = item.get_group(0); row < N; row += item.get_group_range(0))
+  {
     const int label = labelData[row];
     const float label_pred = Xdata[row * D + label];
     int ngt = 0;
-    for (int col = item.get_local_id(0); col < D; col += item.get_local_range(0)) {
+    for (int col = item.get_local_id(0); col < D; col += item.get_local_range(0))
+    {
       const float pred = Xdata[row * D + col];
-      if (pred > label_pred || (pred == label_pred && col <= label)) {
+      if (pred > label_pred || (pred == label_pred && col <= label))
+      {
         ++ngt;
       }
     }
     BlockReduce(ngt, item);
-    if (ngt <= top_k) {
+    if (ngt <= top_k)
+    {
       ++count;
     }
     item.barrier(sycl::access::fence_space::local_space);
   }
-  if (item.get_local_id(0) == 0) { 
+  if (item.get_local_id(0) == 0)
+  {
     auto ao = sycl::atomic_ref<int,
-                                sycl::memory_order::relaxed,
-                                sycl::memory_scope::device,
-                                sycl::access::address_space::global_space> (accuracy[0]);
+                               sycl::memory_order::relaxed,
+                               sycl::memory_scope::device,
+                               sycl::access::address_space::global_space>(accuracy[0]);
     ao.fetch_add(count);
   }
 }
- 
-int main(int argc, char* argv[])
+
+void do_kernel(
+    sycl::queue &q,
+    sycl::nd_range<1> nd,
+    int nrows, int ndims, int top_k,
+    float *d_data, int *d_label, int *d_count)
 {
-  //setvbuf(stdout, NULL, _IONBF, 0);  // Disable buffering
-  if (argc != 5) {
+  q.memset(d_count, 0, sizeof(int));
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class accuracy>(nd, [=](sycl::nd_item<1> item)
+                                              { accuracy_kernel(item, nrows, ndims, top_k, d_data, d_label, d_count); }); });
+}
+
+int main(int argc, char *argv[])
+{
+  // setvbuf(stdout, NULL, _IONBF, 0);  // Disable buffering
+  if (argc != 5)
+  {
     printf("Usage: %s <number of rows> <number of columns> <top K> <repeat>\n", argv[0]);
     return 1;
   }
@@ -62,20 +81,21 @@ int main(int argc, char* argv[])
 
   const int data_size = nrows * ndims;
 
-  const int label_size_bytes = nrows * sizeof(int); 
+  const int label_size_bytes = nrows * sizeof(int);
   const size_t data_size_bytes = data_size * sizeof(float);
 
-  int *label = (int*) malloc (label_size_bytes);
+  int *label = (int *)malloc(label_size_bytes);
 
   srand(123);
   for (int i = 0; i < nrows; i++)
-    label[i] = rand() % ndims; 
+    label[i] = rand() % ndims;
 
-  float *data = (float*) malloc (data_size_bytes);
+  float *data = (float *)malloc(data_size_bytes);
 
-  std::default_random_engine g (123);
-  std::uniform_real_distribution<float> distr (0.f, 1.f);
-  for (int i = 0; i < data_size; i++) {
+  std::default_random_engine g(123);
+  std::uniform_real_distribution<float> distr(0.f, 1.f);
+  for (int i = 0; i < data_size; i++)
+  {
     data[i] = distr(g);
   }
 
@@ -96,23 +116,24 @@ int main(int argc, char* argv[])
   int *d_count = sycl::malloc_device<int>(1, q);
 
   q.wait();
-  sycl::range<1> lws (GPU_NUM_THREADS);
+  sycl::range<1> lws(GPU_NUM_THREADS);
 
-  for (int ngrid = nrows / 4; ngrid <= nrows; ngrid += nrows / 4) {
+  for (int ngrid = nrows / 4; ngrid <= nrows; ngrid += nrows / 4)
+  {
 
-    //printf("Grid size is %d\n", ngrid);
-    sycl::range<1> gws (ngrid * GPU_NUM_THREADS);
+    // printf("Grid size is %d\n", ngrid);
+    sycl::range<1> gws(ngrid * GPU_NUM_THREADS);
+
+    // warmup
+    do_kernel(q, sycl::nd_range<1>(gws, lws), nrows, ndims, top_k, d_data, d_label, d_count);
+    q.wait();
 
     auto start = std::chrono::steady_clock::now();
 
-    for (int i = 0; i < repeat; i++) {
-      q.memset(d_count, 0, sizeof(int));
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class accuracy>(
-          sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-          accuracy_kernel(item, nrows, ndims, top_k, d_data, d_label, d_count);
-	});
-      });
+    for (int i = 0; i < repeat; i++)
+    {
+      std::cout << "launching kernel: " << i << std::endl;
+      do_kernel(q, sycl::nd_range<1>(gws, lws), nrows, ndims, top_k, d_data, d_label, d_count);
     }
 
     q.wait();
@@ -124,8 +145,8 @@ int main(int argc, char* argv[])
     int count;
     q.memcpy(&count, d_count, sizeof(int)).wait();
     bool ok = (count == count_ref);
-    //printf("%s\n", ok ? "PASS" : "FAIL");
-    // printf("Accuracy = %f\n", (float)count / nrows);
+    // printf("%s\n", ok ? "PASS" : "FAIL");
+    //  printf("Accuracy = %f\n", (float)count / nrows);
   }
 
   sycl::free(d_label, q);

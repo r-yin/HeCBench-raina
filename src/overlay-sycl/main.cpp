@@ -30,26 +30,28 @@
 template <typename T>
 class overlay;
 
-template<typename T>
+template <typename T>
 void DetectionOverlayBox(
-  sycl::nd_item<2> &item,
-  const T*__restrict input,
-        T*__restrict output,
-  int imgWidth, int imgHeight,
-  int x0, int y0, int boxWidth, int boxHeight,
-  const float4 color)
+    sycl::nd_item<2> &item,
+    const T *__restrict input,
+    T *__restrict output,
+    int imgWidth, int imgHeight,
+    int x0, int y0, int boxWidth, int boxHeight,
+    const float4 color)
 {
   const int box_x = item.get_global_id(1);
   const int box_y = item.get_global_id(0);
 
-  if( box_x >= boxWidth || box_y >= boxHeight ) return;
+  if (box_x >= boxWidth || box_y >= boxHeight)
+    return;
 
   const int x = box_x + x0;
   const int y = box_y + y0;
 
-  if( x >= imgWidth || y >= imgHeight ) return;
+  if (x >= imgWidth || y >= imgHeight)
+    return;
 
-  T px = input[ y * imgWidth + x ];
+  T px = input[y * imgWidth + x];
 
   const float alpha = color.w() / 255.0f;
   const float ialph = 1.0f - alpha;
@@ -61,19 +63,47 @@ void DetectionOverlayBox(
   output[y * imgWidth + x] = px;
 }
 
-template<typename T>
-int DetectionOverlay(
-  sycl::queue &q,
-  T *input, T *output, uint32_t width, uint32_t height,
-  Box *detections, int numDetections, float4 colors)
+template <typename T>
+void do_kernel_overlay(sycl::queue &q, sycl::nd_range<2> nd,
+                       const T *__restrict input,
+                       T *__restrict output,
+                       int width, int height,
+                       int boxLeft, int boxTop, int boxWidth, int boxHeight,
+                       const float4 colors)
 {
-  if( width == 0 || height == 0 || !detections || numDetections == 0)
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class overlay<T>>(nd, [=](sycl::nd_item<2> item)
+                                                { DetectionOverlayBox<T>(item, input, output,
+                                                                         width, height, boxLeft, boxTop, boxWidth, boxHeight, colors); }); });
+}
+
+template <typename T>
+int DetectionOverlay(
+    sycl::queue &q,
+    T *input, T *output, uint32_t width, uint32_t height,
+    Box *detections, int numDetections, float4 colors)
+{
+  if (width == 0 || height == 0 || !detections || numDetections == 0)
     return 1;
 
   q.wait();
+
+  // warmup
+  int n0 = 0;
+  int bw = detections[n0].width;
+  int bh = detections[n0].height;
+  int bl = detections[n0].left;
+  int bt = detections[n0].top;
+
+  const sycl::range<2> lws(8, 8);
+  const sycl::range<2> gws((bh + 7) / 8 * 8, (bw + 7) / 8 * 8);
+  do_kernel_overlay(q, sycl::nd_range<2>(gws, lws), input, output,
+                    width, height, bl, bt, bw, bh, colors);
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
 
-  for( int n=0; n < numDetections; n++ )
+  for (int n = 0; n < numDetections; n++)
   {
     const int boxWidth = detections[n].width;
     const int boxHeight = detections[n].height;
@@ -81,15 +111,11 @@ int DetectionOverlay(
     const int boxTop = detections[n].top;
 
     // launch kernel
-    const sycl::range<2> lws (8, 8);
-    const sycl::range<2> gws ((boxHeight+7)/8*8, (boxWidth+7)/8*8);
+    const sycl::range<2> lws(8, 8);
+    const sycl::range<2> gws((boxHeight + 7) / 8 * 8, (boxWidth + 7) / 8 * 8);
 
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class overlay<T>>(sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
-        DetectionOverlayBox<T>(item, input, output,
-          width, height, boxLeft, boxTop, boxWidth, boxHeight, colors);
-      });
-    });
+    do_kernel_overlay(q, sycl::nd_range<2>(gws, lws), input, output,
+                      width, height, boxLeft, boxTop, boxWidth, boxHeight, colors);
   }
 
   q.wait();
@@ -101,8 +127,10 @@ int DetectionOverlay(
   return 0;
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 3) {
+int main(int argc, char *argv[])
+{
+  if (argc != 3)
+  {
     printf("Usage: %s <width> <height>\n", argv[0]);
     return 1;
   }
@@ -119,11 +147,12 @@ int main(int argc, char* argv[]) {
   const int img_size_byte = sizeof(float3) * width * height;
 
   srand(123);
-  float3 *input = (float3*) malloc (img_size_byte);
-  float3 *output = (float3*) malloc (img_size_byte);
-  float3 *ref_output = (float3*) malloc (img_size_byte);
+  float3 *input = (float3 *)malloc(img_size_byte);
+  float3 *output = (float3 *)malloc(img_size_byte);
+  float3 *ref_output = (float3 *)malloc(img_size_byte);
 
-  for (int i = 0; i < img_size; i++) {
+  for (int i = 0; i < img_size; i++)
+  {
     ref_output[i].x() = input[i].x() = rand() % 256;
     ref_output[i].y() = input[i].y() = rand() % 256;
     ref_output[i].z() = input[i].z() = rand() % 256;
@@ -136,8 +165,9 @@ int main(int argc, char* argv[]) {
   q.memcpy(d_output, d_input, img_size_byte);
 
   const int numDetections = img_size * 0.8f;
-  Box* detections = (Box*) malloc (numDetections * sizeof(Box));
-  for (int i = 0; i < numDetections; i++) {
+  Box *detections = (Box *)malloc(numDetections * sizeof(Box));
+  for (int i = 0; i < numDetections; i++)
+  {
     detections[i].width = 64 + rand() % 128;
     detections[i].height = 64 + rand() % 128;
     detections[i].left = rand() % (width - 64);
@@ -156,7 +186,8 @@ int main(int argc, char* argv[]) {
   for (int i = 0; i < img_size; i++)
     if ((fabsf(ref_output[i].x() - output[i].x()) > 1e-3f) ||
         (fabsf(ref_output[i].y() - output[i].y()) > 1e-3f) ||
-        (fabsf(ref_output[i].z() - output[i].z()) > 1e-3f)) {
+        (fabsf(ref_output[i].z() - output[i].z()) > 1e-3f))
+    {
       printf("Error at index %d\n", i);
       ok = false;
       break;

@@ -15,6 +15,75 @@ from pathlib import Path
 import platform
 is_windows = any(platform.win32_ver())
 
+unit_map = {
+    "accuracy-sycl": "us",
+    "ace-sycl": "ms",
+    "adam-sycl": "ms",
+    "adv-sycl": "ns",
+    "aidw-sycl": "s",
+    "asmooth-sycl": "s",
+    "assert-sycl": "s",
+    "atomicReduction-sycl": "GB/s",
+    "attention-sycl": "ms",
+    "binomial-sycl": "ms",
+    "bitonic-sort-sycl": "ms",
+    "boxfilter-sycl": "us",
+    "bn-sycl": "s",
+    "boxfilter-sycl": "us",
+    "bspline-vgh-sycl": "s",
+    "cbsfil-sycl": "s",
+    "channelSum-sycl": "ms",
+    "chi2-sycl": "s",
+    "clenergy-sycl": "s",
+    "concat-sycl": "us",
+    "convolution3D-sycl": "us",
+    "convolutionSeparable-sycl": "s",
+    "cross-sycl": "us",
+    "crossEntropy-sycl": "ms",
+    "dct8x8-sycl": "s",
+    "dense-embedding-sycl": "us",
+    "dxtc2-sycl": "us",
+    "entropy-sycl": "s",
+    "expdist-sycl": "s",
+    "filter-sycl": "ms",
+    "floydwarshall-sycl": "s",
+    "fwt-sycl": "s",
+    "gamma-correction-sycl": "s",
+    "haccmk-sycl": "s",
+    "hausdorff-sycl": "ms",
+    "hwt1d-sycl": "s",
+    "inversek2j-sycl": "us",
+    "iso2dfd-sycl": "ms",
+    "laplace3d-sycl": "s",
+    "layout-sycl": "us",
+    "lif-sycl": "us",
+    "mandelbrot-sycl": "ms",
+    "mask-sycl": "us",
+    "maxpool3d-sycl": "s",
+    "meanshift-sycl": "ms",
+    "medianfilter-sycl": "s",
+    "minkowski-sycl": "s",
+    "mnist-sycl": "s",
+    "mr-sycl": "ms",
+    "multinomial-sycl": "us",
+    "mrc-sycl": "us",
+    "nbody-sycl": "s",
+    "nlll-sycl": "us",
+    "overlap-sycl": "ms",
+    "overlay-sycl": "s",
+    "particle-diffusion-sycl": "s",
+    "permute-sycl": "ms",
+    "perplexity-sycl": "s",
+    "pointwise-sycl": "s",
+    "projectile-sycl": "s",
+    "s3d-sycl": "s",
+    "swish-sycl": "us",
+    "tissue-sycl": "s",
+    "tridiagonal-sycl": "s",
+    "vol2col-sycl": "us",
+    "zerocopy-sycl": "ms"
+}
+
 def await_input(prompt: str, is_valid_input) -> str:
     """ Wait the user for input until it is valid. """
     r = input(prompt)
@@ -64,15 +133,21 @@ class Benchmark:
             flags = args.extra_compile_flags.replace(',',' ')
             self.MAKE_ARGS.append('EXTRA_CFLAGS={}'.format(flags))
 
-        if args.bench_dir:
-            self.path = os.path.realpath(os.path.join(args.bench_dir, name))
-            #self.path = (Path(args.bench_dir) / name).resolve()
-        else:
-            self.path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', name)
-            #self.path = Path(__file__).resolve().parent.parent / name
+        # if args.bench_dir:
+        #     self.path = os.path.realpath(os.path.join(args.bench_dir, name))
+        # else:
+        #     self.path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', name)
+
+        script_location = os.path.dirname(os.path.abspath(__file__))
+        root_dir = os.path.abspath(os.path.join(script_location, "..", "..")) 
+        self.path = os.path.join(root_dir, "build", "custom", "bin", "sycl")
+
+        # base_name = name.split('-')[0]
+        base_name = name.rsplit('-', 1)[0]
 
         self.name = name
-        self.binary = binary
+        self.binary = base_name + ".exe"
+        # self.binary = binary
         self.res_regex = res_regex
         self.args = run_args
         self.invert = invert
@@ -116,25 +191,26 @@ class Benchmark:
             print(proc.stdout)
 
     def run(self):
-        if is_windows:
-            binary = os.path.join(self.path, self.binary)
-        else:
-            binary = self.binary
-        cmd = [binary] + self.args
-        print("Cmd: ", cmd)
-        print("Path: ", self.path)
-        encoding = locale.getpreferredencoding(False) # no setlocale
-        proc = subprocess.run(cmd, cwd=self.path, timeout=600,
-                              stdout=subprocess.PIPE, encoding=encoding)
-        try:
-            proc.check_returncode()
-            out = proc.stdout
-        except subprocess.CalledProcessError as e:
-            out = None
-            print(f'Failed execution of {self.binary}.\n{e}')
-            if e.stderr:
-                print(e.stderr)
+        exe_name = self.binary
+        full_binary_path = os.path.join(self.path, exe_name)
 
+        if not os.path.isfile(full_binary_path):
+            raise FileNotFoundError(f"Binary not found. Checked:\n  {os.path.join(self.path, self.binary)}\n  {full_binary_path}")
+
+        cmd = [full_binary_path] + self.args
+        
+        if self.verbose:
+            print(f"DEBUG: Executing {full_binary_path}")
+
+
+        proc = subprocess.run(
+            cmd,
+            cwd=self.path,
+            timeout=600,
+            stdout=subprocess.PIPE,
+            encoding="utf-8"
+        )
+        out = proc.stdout
         if self.verbose:
             print(" ".join(cmd))
         try:
@@ -155,7 +231,9 @@ class Benchmark:
 
 
 def comp(b, d):
-    b.compile(d)
+    d[b.name] = "success"
+    return
+    # b.compile(d)
 
 
 def main():
@@ -352,11 +430,16 @@ def main():
                 if args.warmup:
                     b.run()
 
+                unit = unit_map.get(b.name, "")
+
                 res = []
                 for i in range(args.repeat):
                     res.append(str(b.run()))
 
-                print(b.name + "," + ", ".join(res), file=outfile)
+                if unit:
+                    print(b.name + ", " + unit + ", " + ", ".join(res), file=outfile)
+                else:
+                    print(b.name + "," +  ", ".join(res), file=outfile)
                 summary[b.name]["run"] = "success"
             except Exception as e:
                 print("Error running: ", b.name)

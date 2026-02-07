@@ -26,7 +26,7 @@
  *  - That is, perform {$N} iterations in the GPU and repeat ceil(10,000 / $N) times.
  *  - In each iteration, the original data are shuffled, 18 statistical tests are performed on the shuffled data,
  *    and the results are compared with the original test statistics.
- * @param double $gpu_runtime: Runtime of 10,000 iterations measured by the C++ chrono 
+ * @param double $gpu_runtime: Runtime of 10,000 iterations measured by the C++ chrono
  * @param uint32_t $counts[]: The counters, that is original test statistics's rankings
  * @param double $results[]: The results of 19 statistical tests on the original data
  * @param double $mean: Mean value of the original data(input)
@@ -46,11 +46,14 @@ bool gpu_permutation_testing(double *gpu_runtime, uint32_t *counts, double *resu
   uint32_t i;
   uint8_t num_runtest = 0;
   uint32_t loop = 10000 / N;
-  if ((10000 % N) != 0)  loop++;
+  if ((10000 % N) != 0)
+    loop++;
   uint32_t blen = 0;
-  if (size == 1) {
+  if (size == 1)
+  {
     blen = len / 8;
-    if ((len % 8) != 0)  blen++;
+    if ((len % 8) != 0)
+      blen++;
   }
   size_t Nlen = (size_t)N * len;
   size_t Nblen = (size_t)N * blen;
@@ -81,53 +84,54 @@ bool gpu_permutation_testing(double *gpu_runtime, uint32_t *counts, double *resu
   /* start the timer. */
   auto start = std::chrono::steady_clock::now();
 
-  sycl::range<1> gws (num_block * num_thread);
-  sycl::range<1> gws2 (4 * num_block * num_thread);
-  sycl::range<1> gws3 (2 * num_block * num_thread);
-  sycl::range<1> lws (num_thread);
+  sycl::range<1> gws(num_block * num_thread);
+  sycl::range<1> gws2(4 * num_block * num_thread);
+  sycl::range<1> gws3(2 * num_block * num_thread);
+  sycl::range<1> lws(num_thread);
 
   /* generate {$N} shuffled data by permuting the original data {$N} times in parallel.
    * perform 18 statistical tests on each of {$N} shuffled data and compares the shuffled and original test statistics in parallel.
    */
-  for (i = 0; i < loop; i++) {
-    if (size == 1) {
-      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-        binary_shuffling_kernel(dev_Ndata, dev_bNdata,
-                                dev_data, len,
-                                blen, N, item);
-      });
+  for (i = 0; i < loop; i++)
+  {
+    if (size == 1)
+    {
+      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                     { binary_shuffling_kernel(dev_Ndata, dev_bNdata,
+                                               dev_data, len,
+                                               blen, N, item); });
 
-      q.parallel_for(sycl::nd_range<1>(gws2, lws), [=](sycl::nd_item<1> item) {
-        binary_statistical_tests_kernel(
-          dev_cnt, dev_results, mean, median, dev_Ndata,
-          dev_bNdata, size, len, blen, N, num_block,
-          item);
-      });
+      q.parallel_for(sycl::nd_range<1>(gws2, lws), [=](sycl::nd_item<1> item)
+                     { binary_statistical_tests_kernel(
+                           dev_cnt, dev_results, mean, median, dev_Ndata,
+                           dev_bNdata, size, len, blen, N, num_block,
+                           item); });
 
       /* copy data from the GPU to the CPU. */
       q.memcpy(counts, dev_cnt, 54 * sizeof(uint32_t)).wait();
       num_runtest = 0;
-      for (int t = 0; t < 18; t++) {
+      for (int t = 0; t < 18; t++)
+      {
         if (((counts[3 * t] + counts[3 * t + 1]) > 5) && ((counts[3 * t + 1] + counts[3 * t + 2]) > 5))
           num_runtest++;
       }
       if (num_runtest == 18)
         break;
     }
-    else {
-      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item) {
-        shuffling_kernel(dev_Ndata, dev_data, len, N, item);
-      });
+    else
+    {
+      q.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                     { shuffling_kernel(dev_Ndata, dev_data, len, N, item); });
 
-      q.parallel_for(sycl::nd_range<1>(gws3, lws), [=](sycl::nd_item<1> item) {
-        statistical_tests_kernel(dev_cnt, dev_results, mean, median, dev_Ndata,
-                                 size, len, N, num_block, item);
-      });
+      q.parallel_for(sycl::nd_range<1>(gws3, lws), [=](sycl::nd_item<1> item)
+                     { statistical_tests_kernel(dev_cnt, dev_results, mean, median, dev_Ndata,
+                                                size, len, N, num_block, item); });
 
       /* copy data from the GPU to the CPU. */
       q.memcpy(counts, dev_cnt, 54 * sizeof(uint32_t)).wait();
       num_runtest = 0;
-      for (int t = 0; t < 18; t++) {
+      for (int t = 0; t < 18; t++)
+      {
         if (((counts[3 * t] + counts[3 * t + 1]) > 5) && ((counts[3 * t + 1] + counts[3 * t + 2]) > 5))
           num_runtest++;
       }

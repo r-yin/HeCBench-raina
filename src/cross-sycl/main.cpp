@@ -21,19 +21,20 @@ template <typename T, typename StrideType>
 void cross_kernel(
     sycl::nd_item<1> &item,
     int numel,
-          T* out,
-    const T* x1,
-    const T* x2,
+    T *out,
+    const T *x1,
+    const T *x2,
     StrideType ostride,
     StrideType x1stride,
     StrideType x2stride)
 {
   for (int i = item.get_global_id(0);
-           i < numel; i += item.get_local_range(0) * item.get_group_range(0)) {
+       i < numel; i += item.get_local_range(0) * item.get_group_range(0))
+  {
 
-    auto* out_row = out + 3*i;
-    const auto* x1_row = x1 + 3*i;
-    const auto* x2_row = x2 + 3*i;
+    auto *out_row = out + 3 * i;
+    const auto *x1_row = x1 + 3 * i;
+    const auto *x2_row = x2 + 3 * i;
 
     const T val0 = (x1_row[1 * x1stride] * x2_row[2 * x2stride] -
                     x1_row[2 * x1stride] * x2_row[1 * x2stride]);
@@ -50,23 +51,33 @@ void cross_kernel(
   }
 }
 
+template <typename T>
+void do_kernel_cross1(sycl::queue &q, sycl::nd_range<1> nd,
+                      int nrows, T *d_o, const T *d_a, const T *d_b)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class cross1<T>>(nd, [=](sycl::nd_item<1> item)
+                                               { cross_kernel(item, nrows, d_o, d_a, d_b, 1, 1, 1); }); });
+}
+
 template <typename T, typename StrideType>
 void cross2_kernel(
     sycl::nd_item<1> &item,
     int numel,
-          T* out,
-    const T* x1,
-    const T* x2,
+    T *out,
+    const T *x1,
+    const T *x2,
     StrideType ostride,
     StrideType x1stride,
     StrideType x2stride)
 {
   for (int i = item.get_global_id(0);
-           i < numel; i += item.get_local_range(0) * item.get_group_range(0)) {
+       i < numel; i += item.get_local_range(0) * item.get_group_range(0))
+  {
 
-    auto* out_row = out + 3*i;
-    const auto* x1_row = x1 + 3*i;
-    const auto* x2_row = x2 + 3*i;
+    auto *out_row = out + 3 * i;
+    const auto *x1_row = x1 + 3 * i;
+    const auto *x2_row = x2 + 3 * i;
 
     const T x1_c0 = x1_row[0 * x1stride];
     const T x1_c1 = x1_row[1 * x1stride];
@@ -75,11 +86,11 @@ void cross2_kernel(
     const T x2_c1 = x2_row[1 * x2stride];
     const T x2_c2 = x2_row[2 * x2stride];
 
-    const T val0 = x1_c1 * x2_c2 - x1_c2 * x2_c1 ;
+    const T val0 = x1_c1 * x2_c2 - x1_c2 * x2_c1;
 
-    const T val1 = x1_c2 * x2_c0 - x1_c0 * x2_c2 ;
+    const T val1 = x1_c2 * x2_c0 - x1_c0 * x2_c2;
 
-    const T val2 = x1_c0 * x2_c1 - x1_c1 * x2_c0 ;
+    const T val2 = x1_c0 * x2_c1 - x1_c1 * x2_c0;
 
     out_row[0 * ostride] = val0;
     out_row[1 * ostride] = val1;
@@ -88,19 +99,29 @@ void cross2_kernel(
 }
 
 template <typename T>
+void do_kernel_cross2(sycl::queue &q, sycl::nd_range<1> nd,
+                      int nrows, T *d_o, const T *d_a, const T *d_b)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class cross2<T>>(nd, [=](sycl::nd_item<1> item)
+                                               { cross2_kernel(item, nrows, d_o, d_a, d_b, 1, 1, 1); }); });
+}
+
+template <typename T>
 void cross3_kernel(
     sycl::nd_item<1> &item,
     int numel,
-          T* out,
-    const T* x1,
-    const T* x2)
+    T *out,
+    const T *x1,
+    const T *x2)
 {
   for (int i = item.get_global_id(0);
-           i < numel; i += item.get_local_range(0) * item.get_group_range(0)) {
+       i < numel; i += item.get_local_range(0) * item.get_group_range(0))
+  {
 
-    auto* out_row = out + 3*i;
-    const auto* x1_row = x1 + 3*i;
-    const auto* x2_row = x2 + 3*i;
+    auto *out_row = out + 3 * i;
+    const auto *x1_row = x1 + 3 * i;
+    const auto *x2_row = x2 + 3 * i;
 
     const T x1_c0 = x1_row[0];
     const T x1_c1 = x1_row[1];
@@ -109,11 +130,11 @@ void cross3_kernel(
     const T x2_c1 = x2_row[1];
     const T x2_c2 = x2_row[2];
 
-    const T val0 = x1_c1 * x2_c2 - x1_c2 * x2_c1 ;
+    const T val0 = x1_c1 * x2_c2 - x1_c2 * x2_c1;
 
-    const T val1 = x1_c2 * x2_c0 - x1_c0 * x2_c2 ;
+    const T val1 = x1_c2 * x2_c0 - x1_c0 * x2_c2;
 
-    const T val2 = x1_c0 * x2_c1 - x1_c1 * x2_c0 ;
+    const T val2 = x1_c0 * x2_c1 - x1_c1 * x2_c0;
 
     out_row[0] = val0;
     out_row[1] = val1;
@@ -121,22 +142,32 @@ void cross3_kernel(
   }
 }
 
+template <typename T>
+void do_kernel_cross3(sycl::queue &q, sycl::nd_range<1> nd,
+                      int nrows, T *d_o, const T *d_a, const T *d_b)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class cross3<T>>(nd, [=](sycl::nd_item<1> item)
+                                               { cross3_kernel(item, nrows, d_o, d_a, d_b); }); });
+}
 
 template <typename T>
-void eval(const int nrows, const int repeat) {
+void eval(const int nrows, const int repeat)
+{
   const int num_elems = nrows * 3;
-  const int size_bytes = num_elems * sizeof(T); 
+  const int size_bytes = num_elems * sizeof(T);
 
   T *a, *b, *o, *o2, *o3;
-  a = (T*) malloc (size_bytes);
-  b = (T*) malloc (size_bytes);
-  o = (T*) malloc (size_bytes);
-  o2 = (T*) malloc (size_bytes);
-  o3 = (T*) malloc (size_bytes);
+  a = (T *)malloc(size_bytes);
+  b = (T *)malloc(size_bytes);
+  o = (T *)malloc(size_bytes);
+  o2 = (T *)malloc(size_bytes);
+  o3 = (T *)malloc(size_bytes);
 
-  std::default_random_engine g (123);
-  std::uniform_real_distribution<T> distr (-2.f, 2.f);
-  for (int i = 0; i < num_elems; i++) {
+  std::default_random_engine g(123);
+  std::uniform_real_distribution<T> distr(-2.f, 2.f);
+  for (int i = 0; i < num_elems; i++)
+  {
     a[i] = distr(g);
     b[i] = distr(g);
   }
@@ -155,18 +186,20 @@ void eval(const int nrows, const int repeat) {
   q.memcpy(d_a, a, size_bytes);
   q.memcpy(d_b, b, size_bytes);
 
-  sycl::range<1> gws ((nrows + 255) / 256 * 256);
-  sycl::range<1> lws (256);
+  sycl::range<1> gws((nrows + 255) / 256 * 256);
+  sycl::range<1> lws(256);
 
   q.wait();
+
+  // warmup
+  do_kernel_cross1(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
+  q.wait();
+
   auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class cross1<T>>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        cross_kernel(item, nrows, d_o, d_a, d_b, 1, 1, 1);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_cross1(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
   }
 
   q.wait();
@@ -177,14 +210,14 @@ void eval(const int nrows, const int repeat) {
 
   q.memcpy(o, d_o, size_bytes).wait();
 
+  do_kernel_cross2(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
+  q.wait();
+
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class cross2<T>>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        cross2_kernel(item, nrows, d_o, d_a, d_b, 1, 1, 1);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_cross2(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
   }
 
   q.wait();
@@ -194,15 +227,14 @@ void eval(const int nrows, const int repeat) {
   fflush(stdout);
 
   q.memcpy(o2, d_o, size_bytes).wait();
+  do_kernel_cross3(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
+  q.wait();
 
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class cross3<T>>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        cross3_kernel(item, nrows, d_o, d_a, d_b);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_cross3(q, sycl::nd_range<1>(gws, lws), nrows, d_o, d_a, d_b);
   }
 
   q.wait();
@@ -214,8 +246,10 @@ void eval(const int nrows, const int repeat) {
   q.memcpy(o3, d_o, size_bytes).wait();
 
   bool ok = true;
-  for (int i = 0; i < num_elems; i++) {
-    if (fabs(o[i] - o2[i]) > 1e-3 || fabs(o[i] - o3[i]) > 1e-3) {
+  for (int i = 0; i < num_elems; i++)
+  {
+    if (fabs(o[i] - o2[i]) > 1e-3 || fabs(o[i] - o3[i]) > 1e-3)
+    {
       ok = false;
       break;
     }
@@ -233,9 +267,10 @@ void eval(const int nrows, const int repeat) {
   free(o3);
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-  if (argc != 3) {
+  if (argc != 3)
+  {
     printf("Usage: %s <number of rows in a 2D tensor> <repeat>\n", argv[0]);
     return 1;
   }

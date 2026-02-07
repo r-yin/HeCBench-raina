@@ -21,21 +21,111 @@
 #ifndef _SWEEP_SMALL_SYSTEMS_
 #define _SWEEP_SMALL_SYSTEMS_
 
-#include <algorithm>  // std::swap
+#include <algorithm> // std::swap
 #include <sycl/sycl.hpp>
 #include "tridiagonal.h"
 #include "sweep_kernels.cpp"
 
-
 const char *sweepKernelNames[] = {
-  "sweep_small_systems_local_kernel",      // use local memory for temp array
-  "sweep_small_systems_global_kernel",    // use global memory for temp array
-  "sweep_small_systems_global_vec4_kernel",  // use global memory abd solve 4 systems per thread
-  "transpose",              // data reordering
+    "sweep_small_systems_local_kernel",       // use local memory for temp array
+    "sweep_small_systems_global_kernel",      // use global memory for temp array
+    "sweep_small_systems_global_vec4_kernel", // use global memory abd solve 4 systems per thread
+    "transpose",                              // data reordering
 };
 
+void do_kernel_transpose_array(sycl::queue &q, sycl::nd_range<2> nd,
+                               float *d_t,
+                               const float *d_a,
+                               int width,
+                               int height)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
+      sycl::local_accessor<float, 1> lmem (
+         sycl::range<1>(TRANSPOSE_BLOCK_DIM * (TRANSPOSE_BLOCK_DIM+1)), cgh);
+      cgh.parallel_for<class transpose_array>(nd, [=] (sycl::nd_item<2> item) {
+          transpose(item, d_t, d_a, lmem.get_multi_ptr<sycl::access::decorated::no>().get(), width, height);
+      }); });
+}
+
+void do_kernel_sweep_local(sycl::queue &q, sycl::nd_range<1> nd,
+                           const float *a_d,
+                           const float *b_d,
+                           const float *c_d,
+                           const float *d_d,
+                           float *x_d,
+                           int system_size,
+                           int num_systems,
+                           bool reorder)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class sweep_local>(nd, [=](sycl::nd_item<1> item)
+                                                 { sweep_small_systems_local_kernel(
+                                                       item,
+                                                       a_d,
+                                                       b_d,
+                                                       c_d,
+                                                       d_d,
+                                                       x_d,
+                                                       system_size,
+                                                       num_systems,
+                                                       reorder); }); });
+}
+
+void do_kernel_sweep_global_v4(sycl::queue &q, sycl::nd_range<1> nd,
+                               const float *a_d,
+                               const float *b_d,
+                               const float *c_d,
+                               const float *d_d,
+                               float *x_d,
+                               float *w_d,
+                               int system_size,
+                               int num_systems,
+                               bool reorder)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class sweep_global_v4>(nd, [=](sycl::nd_item<1> item)
+                                                     { sweep_small_systems_global_vec4_kernel(
+                                                           item,
+                                                           a_d,
+                                                           b_d,
+                                                           c_d,
+                                                           d_d,
+                                                           x_d,
+                                                           w_d,
+                                                           system_size,
+                                                           num_systems,
+                                                           reorder); }); });
+}
+
+void do_kernel_sweep_global(sycl::queue &q, sycl::nd_range<1> nd,
+                            const float *a_d,
+                            const float *b_d,
+                            const float *c_d,
+                            const float *d_d,
+                            float *x_d,
+                            float *w_d,
+                            int system_size,
+                            int num_systems,
+                            bool reorder)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class sweep_global>(nd, [=](sycl::nd_item<1> item)
+                                                  { sweep_small_systems_global_kernel(
+                                                        item,
+                                                        a_d,
+                                                        b_d,
+                                                        c_d,
+                                                        d_d,
+                                                        x_d,
+                                                        w_d,
+                                                        system_size,
+                                                        num_systems,
+                                                        reorder); }); });
+}
+
 double runReorderKernel(sycl::queue &q, float *d_a, float *d_t,
-    int width, int height)
+                        int width, int height)
 {
   size_t szGlobalWorkSize[2];
   size_t szLocalWorkSize[2];
@@ -46,9 +136,13 @@ double runReorderKernel(sycl::queue &q, float *d_a, float *d_t,
   szGlobalWorkSize[0] = shrRoundUp(TRANSPOSE_BLOCK_DIM, width);
   szGlobalWorkSize[1] = shrRoundUp(TRANSPOSE_BLOCK_DIM, height);
 
-  sycl::range<2> gws (szGlobalWorkSize[1], szGlobalWorkSize[0]);
-  sycl::range<2> lws (szLocalWorkSize[1], szLocalWorkSize[0]);
+  sycl::range<2> gws(szGlobalWorkSize[1], szGlobalWorkSize[0]);
+  sycl::range<2> lws(szLocalWorkSize[1], szLocalWorkSize[0]);
 
+  q.wait();
+
+  // warmup
+  do_kernel_transpose_array(q, sycl::nd_range<2>(gws, lws), d_t, d_a, width, height);
   q.wait();
 
   // run computations on GPUs in parallel
@@ -56,13 +150,7 @@ double runReorderKernel(sycl::queue &q, float *d_a, float *d_t,
   shrDeltaT(0);
   for (int iCycles = 0; iCycles < BENCH_ITERATIONS; iCycles++)
   {
-    q.submit([&] (sycl::handler &cgh) {
-      sycl::local_accessor<float, 1> lmem (
-         sycl::range<1>(TRANSPOSE_BLOCK_DIM * (TRANSPOSE_BLOCK_DIM+1)), cgh);
-      cgh.parallel_for<class transpose_array>(sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
-          transpose(item, d_t, d_a, lmem.get_multi_ptr<sycl::access::decorated::no>().get(), width, height);
-      });
-    });
+    do_kernel_transpose_array(q, sycl::nd_range<2>(gws, lws), d_t, d_a, width, height);
   }
   q.wait();
   sum_time = shrDeltaT(0);
@@ -79,21 +167,58 @@ double runSweepKernel(sycl::queue &q,
                       float *x_d,
                       float *t_d,
                       float *w_d,
-    int system_size,
-    int num_systems,
-    bool reorder)
+                      int system_size,
+                      int num_systems,
+                      bool reorder)
 {
   size_t szGlobalWorkSize;
   size_t szLocalWorkSize;
 
   // set main kernel execution parameters
-  if (useVec4) szLocalWorkSize = SWEEP_BLOCK_SIZE / 4;
-  else szLocalWorkSize = SWEEP_BLOCK_SIZE;
+  if (useVec4)
+    szLocalWorkSize = SWEEP_BLOCK_SIZE / 4;
+  else
+    szLocalWorkSize = SWEEP_BLOCK_SIZE;
   szGlobalWorkSize = shrRoundUp(SWEEP_BLOCK_SIZE, num_systems);
 
-  sycl::range<1> gws (szGlobalWorkSize);
-  sycl::range<1> lws (szLocalWorkSize);
+  sycl::range<1> gws(szGlobalWorkSize);
+  sycl::range<1> lws(szLocalWorkSize);
 
+  q.wait();
+
+  // warmup
+  if (useLmem)
+    do_kernel_sweep_local(q, sycl::nd_range<1>(gws, lws),
+                          a_d,
+                          b_d,
+                          c_d,
+                          d_d,
+                          x_d,
+                          system_size,
+                          num_systems,
+                          reorder);
+  else if (useVec4)
+    do_kernel_sweep_global_v4(q, sycl::nd_range<1>(gws, lws),
+                              a_d,
+                              b_d,
+                              c_d,
+                              d_d,
+                              x_d,
+                              w_d,
+                              system_size,
+                              num_systems,
+                              reorder);
+  else
+    do_kernel_sweep_global(q, sycl::nd_range<1>(gws, lws),
+                           a_d,
+                           b_d,
+                           c_d,
+                           d_d,
+                           x_d,
+                           w_d,
+                           system_size,
+                           num_systems,
+                           reorder);
   q.wait();
 
   shrLog("  looping %i times..\n", BENCH_ITERATIONS);
@@ -104,53 +229,37 @@ double runSweepKernel(sycl::queue &q,
   for (int iCycles = 0; iCycles < BENCH_ITERATIONS; iCycles++)
   {
     if (useLmem)
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class sweep_local>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-          sweep_small_systems_local_kernel(
-              item,
-              a_d,
-              b_d,
-              c_d,
-              d_d,
-              x_d,
-              system_size,
-              num_systems,
-              reorder);
-        });
-      });
-
+      do_kernel_sweep_local(q, sycl::nd_range<1>(gws, lws),
+                            a_d,
+                            b_d,
+                            c_d,
+                            d_d,
+                            x_d,
+                            system_size,
+                            num_systems,
+                            reorder);
     else if (useVec4)
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class sweep_global_v4>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-          sweep_small_systems_global_vec4_kernel(
-              item,
-              a_d,
-              b_d,
-              c_d,
-              d_d,
-              x_d,
-              w_d,
-              system_size,
-              num_systems,
-              reorder);
-        });
-      });
+      do_kernel_sweep_global_v4(q, sycl::nd_range<1>(gws, lws),
+                                a_d,
+                                b_d,
+                                c_d,
+                                d_d,
+                                x_d,
+                                w_d,
+                                system_size,
+                                num_systems,
+                                reorder);
     else
-      q.submit([&] (sycl::handler &cgh) {
-        cgh.parallel_for<class sweep_global>(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-          sweep_small_systems_global_kernel(
-              item,
-              a_d,
-              b_d,
-              c_d,
-              d_d,
-              x_d,
-              w_d,
-              system_size,
-              num_systems,
-              reorder);
-        });
-      });
+      do_kernel_sweep_global(q, sycl::nd_range<1>(gws, lws),
+                             a_d,
+                             b_d,
+                             c_d,
+                             d_d,
+                             x_d,
+                             w_d,
+                             system_size,
+                             num_systems,
+                             reorder);
   }
 
   q.wait();
@@ -161,12 +270,16 @@ double runSweepKernel(sycl::queue &q,
 }
 
 double sweep_small_systems(sycl::queue &q, float *a, float *b, float *c, float *d, float *x,
-    int system_size, int num_systems, bool reorder = false)
+                           int system_size, int num_systems, bool reorder = false)
 {
-  if (reorder) shrLog("sweep_data_reorder_kernel\n");
-  if (useLmem) shrLog("%s\n", sweepKernelNames[0]);
-  else if (useVec4) shrLog("%s\n", sweepKernelNames[2]);
-  else shrLog("%s\n", sweepKernelNames[1]);
+  if (reorder)
+    shrLog("sweep_data_reorder_kernel\n");
+  if (useLmem)
+    shrLog("%s\n", sweepKernelNames[0]);
+  else if (useVec4)
+    shrLog("%s\n", sweepKernelNames[2]);
+  else
+    shrLog("%s\n", sweepKernelNames[1]);
 
   const unsigned int mem_size = num_systems * system_size;
 
@@ -213,7 +326,7 @@ double sweep_small_systems(sycl::queue &q, float *a, float *b, float *c, float *
 
   // run solver
   solver_time = runSweepKernel(q, a_d, b_d, c_d, d_d,
-      x_d, t_d, w_d, system_size, workSize, reorder);
+                               x_d, t_d, w_d, system_size, workSize, reorder);
 
   if (reorder)
   {

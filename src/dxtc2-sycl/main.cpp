@@ -25,43 +25,47 @@
 #include "shrUtils.h"
 
 #define ERROR_THRESHOLD 0.02f
-#define NUM_THREADS     64      // Number of threads per work group.
+#define NUM_THREADS 64 // Number of threads per work group.
 
 #include "kernel.cpp"
 
-int main(int argc, char** argv) 
+int main(int argc, char **argv)
 {
-  if (argc != 4) {
+  if (argc != 4)
+  {
     printf("Usage: %s <path to image> <path to reference image> <repeat>\n", argv[0]);
     return 1;
   }
-  const char* image_path = argv[1];
+  const char *image_path = argv[1];
 
-  const char* reference_image_path = argv[2];
+  const char *reference_image_path = argv[2];
 
   const int numIterations = atoi(argv[3]);
 
   unsigned int width, height;
-  unsigned int* h_img = NULL;
+  unsigned int *h_img = NULL;
   const float alphaTable4[4] = {9.0f, 0.0f, 6.0f, 3.0f};
   const float alphaTable3[4] = {4.0f, 0.0f, 2.0f, 2.0f};
   const int prods4[4] = {0x090000, 0x000900, 0x040102, 0x010402};
   const int prods3[4] = {0x040000, 0x000400, 0x040101, 0x010401};
 
-  // load image 
-  if (!shrLoadPPM4ub(image_path, (unsigned char **)&h_img, &width, &height)) {
+  // load image
+  if (!shrLoadPPM4ub(image_path, (unsigned char **)&h_img, &width, &height))
+  {
     printf("Error, unable to open source image file <%s>\n", image_path);
 
     exit(EXIT_FAILURE);
   }
 
-  if (width % 4 != 0 || height % 4 != 0) {
+  if (width % 4 != 0 || height % 4 != 0)
+  {
     printf("Error: the image dimensions must be a multiple of 4.\n");
     free(h_img);
     exit(EXIT_FAILURE);
   }
 
-  if (width > 16384 || height > 16384) {
+  if (width > 16384 || height > 16384)
+  {
     printf("Error: the image dimensions exceed the maximum values.\n");
     free(h_img);
     exit(EXIT_FAILURE);
@@ -69,19 +73,22 @@ int main(int argc, char** argv)
 
   printf("Image Loaded '%s', %d x %d pixels\n\n", image_path, width, height);
 
-  // Convert linear image to block linear. 
+  // Convert linear image to block linear.
   const unsigned int memSize = width * height;
   const unsigned int memSizeByte = memSize * sizeof(unsigned int);
-  unsigned int* block_image = (unsigned int*)malloc(memSizeByte);
+  unsigned int *block_image = (unsigned int *)malloc(memSizeByte);
 
-  // Convert linear image to block linear. 
-  for(unsigned int by = 0; by < height/4; by++) {
-    for(unsigned int bx = 0; bx < width/4; bx++) {
-      for (int i = 0; i < 16; i++) {
+  // Convert linear image to block linear.
+  for (unsigned int by = 0; by < height / 4; by++)
+  {
+    for (unsigned int bx = 0; bx < width / 4; bx++)
+    {
+      for (int i = 0; i < 16; i++)
+      {
         const int x = i & 3;
         const int y = i / 4;
-        block_image[(by * width/4 + bx) * 16 + i] = 
-          ((unsigned int *)h_img)[(by * 4 + y) * 4 * (width/4) + bx * 4 + x];
+        block_image[(by * width / 4 + bx) * 16 + i] =
+            ((unsigned int *)h_img)[(by * 4 + y) * 4 * (width / 4) + bx * 4 + x];
       }
     }
   }
@@ -91,7 +98,7 @@ int main(int argc, char** argv)
   computePermutations(permutations);
 
   const unsigned int compressedSize = (width / 4) * (height / 4) * 8;
-  unsigned int * h_result = (unsigned int*)malloc(compressedSize);
+  unsigned int *h_result = (unsigned int *)malloc(compressedSize);
 
 #ifdef USE_GPU
   sycl::queue q(sycl::gpu_selector_v, sycl::property::queue::in_order());
@@ -120,8 +127,8 @@ int main(int argc, char** argv)
   unsigned int *d_image = sycl::malloc_device<unsigned int>(memSize, q);
   q.memcpy(d_image, block_image, sizeof(unsigned int) * memSize);
 
-  // Result 
-  sycl::uint2 *d_result = sycl::malloc_device<sycl::uint2>(compressedSize/8, q); 
+  // Result
+  sycl::uint2 *d_result = sycl::malloc_device<sycl::uint2>(compressedSize / 8, q);
 
   // Determine launch configuration and run timed computation numIterations times
   int blocks = width / 4 * height / 4;
@@ -132,22 +139,18 @@ int main(int argc, char** argv)
   // set work-item dimensions
   size_t szGlobalWorkSize = blocksPerLaunch * NUM_THREADS;
 
-  sycl::range<1> lws (NUM_THREADS);
+  sycl::range<1> lws(NUM_THREADS);
 
   printf("\nRunning DXT Compression on %u x %u image...\n", width, height);
-  printf("\n%u Workgroups, %u Work Items per Workgroup, %u Work Items in NDRange...\n\n", 
-      blocks, NUM_THREADS, blocks * NUM_THREADS);
+  printf("\n%u Workgroups, %u Work Items per Workgroup, %u Work Items in NDRange...\n\n",
+         blocks, NUM_THREADS, blocks * NUM_THREADS);
 
   q.wait();
-  auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < numIterations; ++i) {
-    for( int j=0; j<blocks; j+= blocksPerLaunch ) {
-
-      szGlobalWorkSize = MIN( blocksPerLaunch, blocks-j ) * NUM_THREADS;
-      sycl::range<1> gws (szGlobalWorkSize);
-
-      q.submit([&] (sycl::handler &cgh) {
+  auto launch_kernel_dxtc = [&](sycl::nd_range<1> nd, int j)
+  {
+    q.submit([&](sycl::handler &cgh)
+             {
         sycl::local_accessor<sycl::float4, 1> s_colors(sycl::range<1>(16), cgh);
         sycl::local_accessor<sycl::float4, 1> s_sums(sycl::range<1>(1), cgh);
         sycl::local_accessor<int, 1> s_int(sycl::range<1>(64), cgh);
@@ -157,7 +160,7 @@ int main(int argc, char** argv)
         sycl::local_accessor<int, 1> s_xrefs(sycl::range<1>(16), cgh);
 
         cgh.parallel_for<class dxtc>(
-          sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
+          nd, [=] (sycl::nd_item<1> item) {
 	  const int idx = item.get_local_id(0);
           const int bid = item.get_group(0) + j;
     
@@ -217,7 +220,7 @@ int main(int argc, char** argv)
 
           if (idx < 16) {
             int rank = 0;
-            #pragma unroll
+#pragma unroll
             for (int i = 0; i < 16; i++) {
               rank += (s_dps[i] < s_dps[idx]);
             }
@@ -260,29 +263,49 @@ int main(int argc, char** argv)
                           s_xrefs.get_multi_ptr<sycl::access::decorated::no>().get(),
                           d_result, j);
           }
-        });
-      });
+        }); });
+  };
+
+  // warmup
+  {
+    int j = 0;
+    size_t szGlobalWorkSize = MIN(blocksPerLaunch, blocks - j) * NUM_THREADS;
+    sycl::range<1> gws(szGlobalWorkSize);
+    launch_kernel_dxtc(sycl::nd_range<1>(gws, lws), j);
+    q.wait();
+  }
+
+  auto start = std::chrono::steady_clock::now();
+
+  for (int i = 0; i < numIterations; ++i)
+  {
+    for (int j = 0; j < blocks; j += blocksPerLaunch)
+    {
+      szGlobalWorkSize = MIN(blocksPerLaunch, blocks - j) * NUM_THREADS;
+      sycl::range<1> gws(szGlobalWorkSize);
+
+      launch_kernel_dxtc(sycl::nd_range<1>(gws, lws), j);
     }
   }
-  
+
   q.wait();
   auto end = std::chrono::steady_clock::now();
   auto time = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
   printf("Average kernel execution time %f (us)\n", (time * 1e-3f) / numIterations);
   fflush(stdout);
 
-  q.memcpy(h_result, (uint32_t*)d_result, compressedSize).wait();
+  q.memcpy(h_result, (uint32_t *)d_result, compressedSize).wait();
 
-  sycl::free(d_permutations, q);  
-  sycl::free(d_image, q);  
-  sycl::free(d_result, q);  
+  sycl::free(d_permutations, q);
+  sycl::free(d_image, q);
+  sycl::free(d_result, q);
   sycl::free(d_alphaTable4, q);
   sycl::free(d_alphaTable3, q);
   sycl::free(d_prods4, q);
   sycl::free(d_prods3, q);
-  
+
   // Write DDS file.
-  FILE* fp = NULL;
+  FILE *fp = NULL;
   char output_filename[1024];
 #ifdef WIN32
   strcpy_s(output_filename, 1024, image_path);
@@ -298,7 +321,7 @@ int main(int argc, char** argv)
   DDSHeader header;
   header.fourcc = FOURCC_DDS;
   header.size = 124;
-  header.flags  = (DDSD_WIDTH|DDSD_HEIGHT|DDSD_CAPS|DDSD_PIXELFORMAT|DDSD_LINEARSIZE);
+  header.flags = (DDSD_WIDTH | DDSD_HEIGHT | DDSD_CAPS | DDSD_PIXELFORMAT | DDSD_LINEARSIZE);
   header.height = height;
   header.width = width;
   header.pitch = compressedSize;
@@ -325,7 +348,7 @@ int main(int argc, char** argv)
   fclose(fp);
 
   // Make sure the generated image matches the reference image (regression check)
-  printf("\nComparing against Host/C++ computation...\n");     
+  printf("\nComparing against Host/C++ computation...\n");
 
   // read in the reference image from file
 #ifdef WIN32
@@ -333,10 +356,10 @@ int main(int argc, char** argv)
 #else
   fp = fopen(reference_image_path, "rb");
 #endif
-  assert (fp != NULL);
+  assert(fp != NULL);
   fseek(fp, sizeof(DDSHeader), SEEK_SET);
   unsigned int referenceSize = (width / 4) * (height / 4) * 8;
-  unsigned int * reference = (unsigned int *)malloc(referenceSize);
+  unsigned int *reference = (unsigned int *)malloc(referenceSize);
   fread(reference, referenceSize, 1, fp);
   fclose(fp);
 
@@ -347,15 +370,15 @@ int main(int argc, char** argv)
     for (unsigned int x = 0; x < width; x += 4)
     {
       // binary comparison of data
-      unsigned int referenceBlockIdx = ((y/4) * (width/4) + (x/4));
-      unsigned int resultBlockIdx = ((y/4) * (width/4) + (x/4));
+      unsigned int referenceBlockIdx = ((y / 4) * (width / 4) + (x / 4));
+      unsigned int resultBlockIdx = ((y / 4) * (width / 4) + (x / 4));
       int cmp = compareBlock(((BlockDXT1 *)h_result) + resultBlockIdx, ((BlockDXT1 *)reference) + referenceBlockIdx);
 
       // log deviations, if any
-      if (cmp != 0.0f) 
+      if (cmp != 0.0f)
       {
         compareBlock(((BlockDXT1 *)h_result) + resultBlockIdx, ((BlockDXT1 *)reference) + referenceBlockIdx);
-        //printf("Deviation at (%d, %d):\t%f rms\n", x/4, y/4, float(cmp)/16/3);
+        // printf("Deviation at (%d, %d):\t%f rms\n", x/4, y/4, float(cmp)/16/3);
       }
       rms += cmp;
     }
@@ -370,8 +393,8 @@ int main(int argc, char** argv)
   free(reference);
 
   // finish
-  if (rms <= ERROR_THRESHOLD) 
-    printf("PASS\n"); 
+  if (rms <= ERROR_THRESHOLD)
+    printf("PASS\n");
   else
     printf("FAIL\n");
 

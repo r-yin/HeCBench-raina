@@ -6,30 +6,30 @@
 #include <sycl/sycl.hpp>
 
 #ifdef __NVPTX__
-  #include <sycl/ext/oneapi/experimental/cuda/builtins.hpp>
-  using namespace sycl::ext::oneapi::experimental::cuda;
+#include <sycl/ext/oneapi/experimental/cuda/builtins.hpp>
+using namespace sycl::ext::oneapi::experimental::cuda;
 #else
-  #define ldg(a) (*(a))
+#define ldg(a) (*(a))
 #endif
 
 using float2 = sycl::float2;
 
 #include "reference.h"
 
-inline float hd (const float2 ap, const float2 bp)
+inline float hd(const float2 ap, const float2 bp)
 {
-  return (ap.x() - bp.x()) * (ap.x() - bp.x())
-       + (ap.y() - bp.y()) * (ap.y() - bp.y());
+  return (ap.x() - bp.x()) * (ap.x() - bp.x()) + (ap.y() - bp.y()) * (ap.y() - bp.y());
 }
 
 void computeDistance(sycl::nd_item<1> &item,
-                     const float2* __restrict Apoints,
-                     const float2* __restrict Bpoints,
-                           float*  __restrict distance,
+                     const float2 *__restrict Apoints,
+                     const float2 *__restrict Bpoints,
+                     float *__restrict distance,
                      const int numA, const int numB)
 {
   int i = item.get_global_id(0);
-  if (i >= numA) return;
+  if (i >= numA)
+    return;
 
   float d = std::numeric_limits<float>::max();
   float2 p = ldg(&Apoints[i]);
@@ -38,16 +38,44 @@ void computeDistance(sycl::nd_item<1> &item,
     float t = hd(p, ldg(&Bpoints[j]));
     d = sycl::min(t, d);
   }
-  
-  auto ao = sycl::atomic_ref<float, 
-            sycl::memory_order::relaxed,
-            sycl::memory_scope::device,
-            sycl::access::address_space::global_space> (distance[0]);
+
+  auto ao = sycl::atomic_ref<float,
+                             sycl::memory_order::relaxed,
+                             sycl::memory_scope::device,
+                             sycl::access::address_space::global_space>(distance[0]);
   ao.fetch_max(d);
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 4) {
+void do_kernel_distanceAB(sycl::queue &q, sycl::nd_range<1> nd,
+                          const float2 *__restrict d_Apoints,
+                          const float2 *__restrict d_Bpoints,
+                          float *__restrict d_distance,
+                          const int num_Apoints, const int num_Bpoints)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class distanceAB>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { computeDistance(item, d_Apoints, d_Bpoints, d_distance,
+                                   num_Apoints, num_Bpoints); }); });
+}
+
+void do_kernel_distanceBA(sycl::queue &q, sycl::nd_range<1> nd,
+                          const float2 *__restrict d_Apoints,
+                          const float2 *__restrict d_Bpoints,
+                          float *__restrict d_distance,
+                          const int num_Apoints, const int num_Bpoints)
+{
+  q.submit([&](sycl::handler &cgh)
+           { cgh.parallel_for<class distanceBA>(
+                 nd, [=](sycl::nd_item<1> item)
+                 { computeDistance(item, d_Bpoints, d_Apoints, d_distance + 1,
+                                   num_Bpoints, num_Apoints); }); });
+}
+
+int main(int argc, char *argv[])
+{
+  if (argc != 4)
+  {
     printf("Usage: %s <number of points in space A>", argv[0]);
     printf(" <number of points in space B> <repeat>\n");
     return 1;
@@ -59,16 +87,18 @@ int main(int argc, char* argv[]) {
   const size_t num_Apoints_bytes = sizeof(float2) * num_Apoints;
   const size_t num_Bpoints_bytes = sizeof(float2) * num_Bpoints;
 
-  float2 *h_Apoints = (float2*) malloc (num_Apoints_bytes);
-  float2 *h_Bpoints = (float2*) malloc (num_Bpoints_bytes);
-  
+  float2 *h_Apoints = (float2 *)malloc(num_Apoints_bytes);
+  float2 *h_Bpoints = (float2 *)malloc(num_Bpoints_bytes);
+
   srand(123);
-  for (int i = 0; i < num_Apoints; i++) {
+  for (int i = 0; i < num_Apoints; i++)
+  {
     h_Apoints[i].x() = (float)rand() / (float)RAND_MAX;
     h_Apoints[i].y() = (float)rand() / (float)RAND_MAX;
   }
-  
-  for (int i = 0; i < num_Bpoints; i++) {
+
+  for (int i = 0; i < num_Bpoints; i++)
+  {
     h_Bpoints[i].x() = (float)rand() / (float)RAND_MAX;
     h_Bpoints[i].y() = (float)rand() / (float)RAND_MAX;
   }
@@ -87,34 +117,36 @@ int main(int argc, char* argv[]) {
 
   float *d_distance = sycl::malloc_device<float>(2, q);
 
-  sycl::range<1> gwsA ((num_Apoints + 255) / 256 * 256);
-  sycl::range<1> gwsB ((num_Bpoints + 255) / 256 * 256);
-  sycl::range<1> lws (256);
+  sycl::range<1> gwsA((num_Apoints + 255) / 256 * 256);
+  sycl::range<1> gwsB((num_Bpoints + 255) / 256 * 256);
+  sycl::range<1> lws(256);
 
-  float h_distance[2] = {-1.f, -1.f}; 
+  float h_distance[2] = {-1.f, -1.f};
 
   double time = 0.0;
 
-  for (int i = 0; i < repeat; i++) {
+  for (int i = 0; i < repeat; i++)
+  {
+    // warmup
+    if (i == 0)
+    {
+      q.memcpy(d_distance, h_distance, 2 * sizeof(float)).wait();
+      do_kernel_distanceAB(q, sycl::nd_range<1>(gwsA, lws), d_Apoints, d_Bpoints, d_distance,
+                           num_Apoints, num_Bpoints);
+      do_kernel_distanceBA(q, sycl::nd_range<1>(gwsB, lws), d_Apoints, d_Bpoints, d_distance,
+                           num_Apoints, num_Bpoints);
+      q.wait();
+    }
+
     q.memcpy(d_distance, h_distance, 2 * sizeof(float)).wait();
 
     auto start = std::chrono::steady_clock::now();
 
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class distanceAB>(
-        sycl::nd_range<1>(gwsA, lws), [=] (sycl::nd_item<1> item) {
-        computeDistance(item, d_Apoints, d_Bpoints, d_distance,
-                        num_Apoints, num_Bpoints);
-      });
-    });
+    do_kernel_distanceAB(q, sycl::nd_range<1>(gwsA, lws), d_Apoints, d_Bpoints, d_distance,
+                         num_Apoints, num_Bpoints);
 
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for<class distanceBA>(
-        sycl::nd_range<1>(gwsB, lws), [=] (sycl::nd_item<1> item) {
-        computeDistance(item, d_Bpoints, d_Apoints, d_distance + 1,
-                        num_Bpoints, num_Apoints);
-      });
-    });
+    do_kernel_distanceBA(q, sycl::nd_range<1>(gwsB, lws), d_Apoints, d_Bpoints, d_distance,
+                         num_Apoints, num_Bpoints);
 
     q.wait();
     auto end = std::chrono::steady_clock::now();

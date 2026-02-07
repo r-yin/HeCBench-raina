@@ -3,44 +3,91 @@
 #include <math.h>
 #include <chrono>
 #include <random>
-#include <sycl/sycl.hpp> 
+#include <sycl/sycl.hpp>
 #include "kernel.h"
 
 template <typename FP, int dim>
-FP cost (FP *A, FP *B, FP *scale_A, FP *scale_B, int m, int n) {
+FP cost(FP *A, FP *B, FP *scale_A, FP *scale_B, int m, int n)
+{
   double sum = 0;
-  for (int i = 0; i < m; i++) {
-    for (int j = 0; j < n; j++) {
+  for (int i = 0; i < m; i++)
+  {
+    for (int j = 0; j < n; j++)
+    {
       FP dist = 0;
-      for (int d = 0; d < dim; d++) {
+      for (int d = 0; d < dim; d++)
+      {
         dist += (A[i + d * m] - B[j + d * n]) *
                 (A[i + d * m] - B[j + d * n]);
       }
-      sum += exp(-dist/(scale_A[i] + scale_B[j]));
+      sum += exp(-dist / (scale_A[i] + scale_B[j]));
     }
   }
   return sum;
 }
 
 template <typename FP>
-void test(const int size, const int repeat) {
+void do_kernel_compute_cost(sycl::queue &q, sycl::nd_range<2> nd,
+                            FP *d_A, FP *d_B, FP *d_scaleA, FP *d_scaleB, FP *d_cost, const int size)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
+      sycl::local_accessor<FP, 1> sh_A (sycl::range<1>(2 * block_size_x * tile_size_x), cgh);
+      sycl::local_accessor<FP, 1> sh_B (sycl::range<1>(2 * block_size_y * tile_size_y), cgh);
+      sycl::local_accessor<FP, 1> sh_scaleA (sycl::range<1>(block_size_x * tile_size_x), cgh);
+      sycl::local_accessor<FP, 1> sh_scaleB (sycl::range<1>(block_size_y * tile_size_y), cgh);
+      sycl::local_accessor<FP, 1> sum (sycl::range<1>(1), cgh);
+      cgh.parallel_for<class computeCost<FP>>(
+        nd, [=] (sycl::nd_item<2> item) {
+        distance_tiled<FP>(
+          item, d_A, d_B, size, size, d_scaleA, d_scaleB, d_cost,
+          sh_A.template get_multi_ptr<sycl::access::decorated::no>().get(),
+          sh_B.template get_multi_ptr<sycl::access::decorated::no>().get(), 
+          sh_scaleA.template get_multi_ptr<sycl::access::decorated::no>().get(),
+          sh_scaleB.template get_multi_ptr<sycl::access::decorated::no>().get(),
+          sum.template get_multi_ptr<sycl::access::decorated::no>().get());
+      }); });
+}
 
-  const int nblocks = ceilf(size / (block_size_x * tile_size_x)) * 
+template <typename FP>
+void do_kernel_reduce_block(sycl::queue &q, sycl::nd_range<1> nd,
+                            FP *d_output, FP *d_cost,
+                            const int size, const int nblocks)
+{
+  q.submit([&](sycl::handler &cgh)
+           {
+      sycl::local_accessor<FP, 1> sum (sycl::range<1>(1), cgh);
+      cgh.parallel_for<class reduceBlock<FP>>(
+         nd, [=] (sycl::nd_item<1> item) {
+         reduce_cross_term<FP>(
+           item, d_output, d_cost,
+           sum.template get_multi_ptr<sycl::access::decorated::no>().get(),
+           size, size, nblocks);
+      }); });
+}
+
+template <typename FP>
+void test(const int size, const int repeat)
+{
+
+  const int nblocks = ceilf(size / (block_size_x * tile_size_x)) *
                       ceilf(size / (block_size_y * tile_size_y));
 
   size_t point_size_bytes = sizeof(FP) * size * 2;
   size_t scale_size_bytes = sizeof(FP) * size;
 
-  FP *A = (FP*) malloc (point_size_bytes);
-  FP *B = (FP*) malloc (point_size_bytes);
-  for (int i = 0; i < size * 2; i++) {
+  FP *A = (FP *)malloc(point_size_bytes);
+  FP *B = (FP *)malloc(point_size_bytes);
+  for (int i = 0; i < size * 2; i++)
+  {
     A[i] = 1;
     B[i] = 0;
   }
 
-  FP *scaleA = (FP*) malloc (scale_size_bytes);
-  FP *scaleB = (FP*) malloc (scale_size_bytes);
-  for (int i = 0; i < size; i++) {
+  FP *scaleA = (FP *)malloc(scale_size_bytes);
+  FP *scaleB = (FP *)malloc(scale_size_bytes);
+  for (int i = 0; i < size; i++)
+  {
     scaleA[i] = 1;
     scaleB[i] = 1;
   }
@@ -52,10 +99,10 @@ void test(const int size, const int repeat) {
   sycl::queue q(sycl::cpu_selector_v, sycl::property::queue::in_order());
 #endif
 
-  FP *d_A = sycl::malloc_device<FP>(size*2, q);
+  FP *d_A = sycl::malloc_device<FP>(size * 2, q);
   q.memcpy(d_A, A, point_size_bytes);
 
-  FP *d_B = sycl::malloc_device<FP>(size*2, q);
+  FP *d_B = sycl::malloc_device<FP>(size * 2, q);
   q.memcpy(d_B, B, point_size_bytes);
 
   FP *d_scaleA = sycl::malloc_device<FP>(size, q);
@@ -67,45 +114,26 @@ void test(const int size, const int repeat) {
   FP *d_cost = sycl::malloc_device<FP>(nblocks, q);
   FP *d_output = sycl::malloc_device<FP>(1, q);
 
-  sycl::range<2> gws (size / (block_size_y * tile_size_y) * block_size_y,
-                      size / (block_size_x * tile_size_x) * block_size_x);
-  sycl::range<2> lws (block_size_y, block_size_x);
+  sycl::range<2> gws(size / (block_size_y * tile_size_y) * block_size_y,
+                     size / (block_size_x * tile_size_x) * block_size_x);
+  sycl::range<2> lws(block_size_y, block_size_x);
 
-  sycl::range<1> gws2 (reduce_block_size);
-  sycl::range<1> lws2 (reduce_block_size);
+  sycl::range<1> gws2(reduce_block_size);
+  sycl::range<1> lws2(reduce_block_size);
+
+  q.wait();
+
+  // warmup
+  do_kernel_compute_cost(q, sycl::nd_range<2>(gws, lws), d_A, d_B, d_scaleA, d_scaleB, d_cost, size);
+  do_kernel_reduce_block(q, sycl::nd_range<1>(gws2, lws2), d_output, d_cost, size, nblocks);
 
   q.wait();
   auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      sycl::local_accessor<FP, 1> sh_A (sycl::range<1>(2 * block_size_x * tile_size_x), cgh);
-      sycl::local_accessor<FP, 1> sh_B (sycl::range<1>(2 * block_size_y * tile_size_y), cgh);
-      sycl::local_accessor<FP, 1> sh_scaleA (sycl::range<1>(block_size_x * tile_size_x), cgh);
-      sycl::local_accessor<FP, 1> sh_scaleB (sycl::range<1>(block_size_y * tile_size_y), cgh);
-      sycl::local_accessor<FP, 1> sum (sycl::range<1>(1), cgh);
-      cgh.parallel_for<class computeCost<FP>>(
-        sycl::nd_range<2>(gws, lws), [=] (sycl::nd_item<2> item) {
-        distance_tiled<FP>(
-          item, d_A, d_B, size, size, d_scaleA, d_scaleB, d_cost,
-          sh_A.template get_multi_ptr<sycl::access::decorated::no>().get(),
-          sh_B.template get_multi_ptr<sycl::access::decorated::no>().get(), 
-          sh_scaleA.template get_multi_ptr<sycl::access::decorated::no>().get(),
-          sh_scaleB.template get_multi_ptr<sycl::access::decorated::no>().get(),
-          sum.template get_multi_ptr<sycl::access::decorated::no>().get());
-      });
-    });
-
-    q.submit([&] (sycl::handler &cgh) {
-      sycl::local_accessor<FP, 1> sum (sycl::range<1>(1), cgh);
-      cgh.parallel_for<class reduceBlock<FP>>(
-         sycl::nd_range<1>(gws2, lws2), [=] (sycl::nd_item<1> item) {
-         reduce_cross_term<FP>(
-           item, d_output, d_cost,
-           sum.template get_multi_ptr<sycl::access::decorated::no>().get(),
-           size, size, nblocks);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    do_kernel_compute_cost(q, sycl::nd_range<2>(gws, lws), d_A, d_B, d_scaleA, d_scaleB, d_cost, size);
+    do_kernel_reduce_block(q, sycl::nd_range<1>(gws2, lws2), d_output, d_cost, size, nblocks);
   }
 
   q.wait();
@@ -132,10 +160,12 @@ void test(const int size, const int repeat) {
   free(B);
   free(scaleA);
   free(scaleB);
-} 
+}
 
-int main(int argc, char* argv[]) {
-  if (argc != 3) {
+int main(int argc, char *argv[])
+{
+  if (argc != 3)
+  {
     printf("Usage ./%s <size> <repeat>\n", argv[0]);
     return 1;
   }

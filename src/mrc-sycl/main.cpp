@@ -6,16 +6,21 @@
 #include <sycl/sycl.hpp>
 #include "reference.h"
 
-void MRCGradient (
+void MRCGradient(
     sycl::nd_item<1> &item,
-    const int N, const int* Y, const float* X1, const float* X2, const float* dOutput,
-    const float margin, float*__restrict__ dX1, float*__restrict__ dX2) {
+    const int N, const int *Y, const float *X1, const float *X2, const float *dOutput,
+    const float margin, float *__restrict__ dX1, float *__restrict__ dX2)
+{
   int i = item.get_global_id(0);
-  if (i < N) {
+  if (i < N)
+  {
     float dist = -Y[i] * (X1[i] - X2[i]) + margin;
-    if (dist < 0.f) {
+    if (dist < 0.f)
+    {
       dX1[i] = dX2[i] = 0.f;
-    } else {
+    }
+    else
+    {
       dX1[i] = -Y[i] * dOutput[i];
       dX2[i] = Y[i] * dOutput[i];
     }
@@ -24,10 +29,12 @@ void MRCGradient (
 
 void MRCGradient2(
     sycl::nd_item<1> &item,
-    const int N, const int* Y, const float* X1, const float* X2, const float* dOutput,
-    const float margin, float*__restrict__ dX1, float*__restrict__ dX2) {
+    const int N, const int *Y, const float *X1, const float *X2, const float *dOutput,
+    const float margin, float *__restrict__ dX1, float *__restrict__ dX2)
+{
   int i = item.get_global_id(0);
-  if (i < N) {
+  if (i < N)
+  {
     float y = Y[i];
     float o = dOutput[i];
     float dist = -y * (X1[i] - X2[i]) + margin;
@@ -36,9 +43,10 @@ void MRCGradient2(
   }
 }
 
-int main(int argc, char* argv[])
+int main(int argc, char *argv[])
 {
-  if (argc != 3) {
+  if (argc != 3)
+  {
     printf("Usage: %s <number of elements> <repeat>\n", argv[0]);
     return 1;
   }
@@ -47,20 +55,21 @@ int main(int argc, char* argv[])
 
   size_t size_bytes = length * sizeof(float);
 
-  float *h_X1  = (float*) malloc (size_bytes);
-  float *h_X2  = (float*) malloc (size_bytes);
-  float *h_O   = (float*) malloc (size_bytes);
-    int *h_Y   = (  int*) malloc (size_bytes);
-  float *h_dX1 = (float*) malloc (size_bytes);
-  float *h_dX2 = (float*) malloc (size_bytes);
-  float *r_dX1 = (float*) malloc (size_bytes);
-  float *r_dX2 = (float*) malloc (size_bytes);
+  float *h_X1 = (float *)malloc(size_bytes);
+  float *h_X2 = (float *)malloc(size_bytes);
+  float *h_O = (float *)malloc(size_bytes);
+  int *h_Y = (int *)malloc(size_bytes);
+  float *h_dX1 = (float *)malloc(size_bytes);
+  float *h_dX2 = (float *)malloc(size_bytes);
+  float *r_dX1 = (float *)malloc(size_bytes);
+  float *r_dX2 = (float *)malloc(size_bytes);
 
-  const float m = 0.01;  // margin
+  const float m = 0.01; // margin
 
-  std::default_random_engine g (123);
-  std::uniform_real_distribution<float> distr (-2.f, 2.f);
-  for (int i = 0; i < length; i++) {
+  std::default_random_engine g(123);
+  std::uniform_real_distribution<float> distr(-2.f, 2.f);
+  for (int i = 0; i < length; i++)
+  {
     h_X1[i] = distr(g);
     h_X2[i] = distr(g);
     h_O[i] = distr(g);
@@ -90,32 +99,36 @@ int main(int argc, char* argv[])
   d_dX1 = sycl::malloc_device<float>(length, q);
   d_dX2 = sycl::malloc_device<float>(length, q);
 
-  sycl::range<1> gws ((length + 255) / 256 * 256);
-  sycl::range<1> lws (256);
+  sycl::range<1> gws((length + 255) / 256 * 256);
+  sycl::range<1> lws(256);
+
+  auto launch_kernel_MRCGradient = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                                { MRCGradient(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2); }); });
+  };
+
+  auto launch_kernel_MRCGradient2 = [&]()
+  {
+    q.submit([&](sycl::handler &cgh)
+             { cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=](sycl::nd_item<1> item)
+                                { MRCGradient2(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2); }); });
+  };
 
   // warmup
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        MRCGradient(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2);
-      });
-    });
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        MRCGradient2(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_MRCGradient();
+    launch_kernel_MRCGradient2();
   }
 
   q.wait();
   auto start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        MRCGradient(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_MRCGradient();
   }
 
   q.wait();
@@ -126,12 +139,9 @@ int main(int argc, char* argv[])
 
   start = std::chrono::steady_clock::now();
 
-  for (int i = 0; i < repeat; i++) {
-    q.submit([&] (sycl::handler &cgh) {
-      cgh.parallel_for(sycl::nd_range<1>(gws, lws), [=] (sycl::nd_item<1> item) {
-        MRCGradient2(item, length, d_Y, d_X1, d_X2, d_O, m, d_dX1, d_dX2);
-      });
-    });
+  for (int i = 0; i < repeat; i++)
+  {
+    launch_kernel_MRCGradient2();
   }
 
   q.wait();
@@ -144,11 +154,13 @@ int main(int argc, char* argv[])
   q.memcpy(h_dX1, d_dX1, size_bytes).wait();
   q.memcpy(h_dX2, d_dX2, size_bytes).wait();
 
-  reference (length, h_Y, h_X1, h_X2, h_O, m, r_dX1, r_dX2);
+  reference(length, h_Y, h_X1, h_X2, h_O, m, r_dX1, r_dX2);
 
   bool ok = true;
-  for (int i = 0; i < length; i++) {
-    if (fabs(h_dX1[i] - r_dX1[i]) > 1e-3 || fabs(h_dX2[i] - r_dX2[i]) > 1e-3) {
+  for (int i = 0; i < length; i++)
+  {
+    if (fabs(h_dX1[i] - r_dX1[i]) > 1e-3 || fabs(h_dX2[i] - r_dX2[i]) > 1e-3)
+    {
       ok = false;
       break;
     }
